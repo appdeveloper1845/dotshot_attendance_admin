@@ -1,0 +1,372 @@
+﻿DOT SHOT DIGITAL ATTENDANCE
+Technical & Functional Documentation
+Flutter • Firebase • On-Device AI • GPS Geofencing
+Version: Project Documentation
+Dot Shot Digital Attendance
+A modern, enterprise-grade digital attendance and workforce management mobile application built with Flutter, Firebase, and On-Device Artificial Intelligence. 
+Dot Shot Digital Attendance modernizes employee time tracking by combining real-time facial biometric recognition (MobileFaceNet) with GPS geofencing, automated shift policy calculation, daily task management, end-of-day (EOD) reporting, and leave tracking into an intuitive mobile experience.
+---
+Table of Contents
+[Project Introduction](#project-introduction)
+[Project Purpose](#project-purpose)
+[Features](#features)
+[Technology Stack](#technology-stack)
+[Application Screens](#application-screens)
+[Attendance System](#attendance-system)
+[Face Authentication](#face-authentication)
+[Leave Management](#leave-management)
+[Task Management](#task-management)
+[Notification System](#notification-system)
+[Profile Management](#profile-management)
+[Document Vault](#document-vault)
+[Firebase Integration](#firebase-integration)
+[Database Overview](#database-overview)
+[Light / Dark Mode](#light--dark-mode)
+[Application Flow](#application-flow)
+[Installation & Setup](#installation--setup)
+[Build & Run Instructions](#build--run-instructions)
+[Project Summary](#project-summary)
+---
+Project Introduction
+Dot Shot Digital Attendance is a cross-platform mobile solution engineered to automate and secure the workforce attendance lifecycle. Built from the ground up to replace error-prone manual attendance registers and vulnerable card-swiping hardware, the platform integrates camera-based computer vision directly on the device.
+By utilizing high-accuracy face detection, pose validation, facial liveness challenges, and deep learning embeddings, the application guarantees that the individual checking in is physically present at the workplace. Combined with an interactive calendar, task manager, real-time productive work timer, break counter, and daily reporting module, the application serves as a complete daily productivity workspace for modern teams.
+---
+Project Purpose
+The primary objectives of the Dot Shot Digital Attendance application are:
+**Eliminate Attendance Fraud & Buddy Punching**: Prevent employees from punching in on behalf of colleagues by validating identity through on-device facial recognition and cosine similarity verification.
+**Enforce Office Proximity**: Ensure attendance is recorded exclusively on company premises through high-precision GPS perimeter checks (strict 50-meter geofenced boundary).
+**Automate Workday Policy Rules**: Remove manual calculations of late check-ins, early check-outs, half-days, full-days, and overtime by applying centralized corporate policy logic in real time.
+**Transparent Break & Overtime Tracking**: Provide employees with live visibility into productive working hours, allowed break allowances (45-minute daily limit), and extra time worked beyond shift hours.
+**Streamline Self-Service Operations**: Empower staff to file daily End-Of-Day (EOD) updates, request leaves across customizable date ranges, and organize prioritized daily tasks without administrative bottlenecks.
+**Data Privacy & Tamper Resistance**: Safeguard employee biometric embeddings and identity credentials using strict owner-bound security rules and an immutable attendance record history.
+---
+Features
+Biometric & Security
+**On-Device Face Recognition**: High-speed biometric inference using TensorFlow Lite and the MobileFaceNet deep neural network generating 128-dimensional mathematical embeddings.
+**Facial Liveness Detection**: Heuristic challenge-response system evaluating user head orientation (yaw, pitch, roll), natural eye blinks, and smiling cues to deter presentation attacks (static photos).
+**Multi-Frame Verification**: Requires 3 consecutive matching video frames above a 65% cosine similarity threshold before finalizing attendance.
+**GPS Geofence Validation**: Validates that the device is located within a 50-meter perimeter of designated office coordinates before unlocking attendance punch actions.
+**Strict Device & User Ownership**: Prevents cross-account biometric spoofing by binding facial embeddings directly to authenticated user accounts.
+Attendance & Time Tracking
+**Automated Work Status Tracking**: Real-time evaluation of daily shift states (`Not Checked In`, `Working`, `On Break`, `Completed`).
+**Live Productive Timer**: Real-time ticker displaying net productive work hours with automatic deduction of accumulated break durations.
+**Shift Policy Enforcement**:
+Official office start: **10:30 AM**
+Late arrival cutoff: **10:50 AM**
+Official shift end: **06:30 PM**
+Minimum full-day work: **8 Hours (480 minutes)**
+Automated status classification: Full Day vs. Half Day.
+**Break Management**: Real-time break timer tracking daily allowance (45 minutes) and warning employees when break time is exceeded.
+**Overtime Calculation**: Automatic calculation and formatted display (`+XXh YYm`) for productive work completed past 06:30 PM.
+**Attendance History Log**: Chronological list of past attendance records with in/out times, break durations, overtime indicators, and status badges.
+**Interactive Attendance Calendar**: Visual calendar highlighting attendance status for every day of the month with color-coded markers.
+Workforce & Task Management
+**Task Management Board**: Create, categorize, prioritize (`High`, `Medium`, `Low`), and monitor tasks with status filters (`All`, `Pending`, `In Progress`, `Completed`).
+**Daily EOD Reporting**: File daily end-of-day reports documenting accomplishments, plans for tomorrow, roadblocks, and hours spent.
+**Leave Request Management**: Select single or multi-date ranges on the calendar, choose leave types (Personal, Sick, Emergency, Half Day, Casual), provide justifications, and monitor approval status.
+**Sundays as Automatic Week Offs**: Built-in calendar logic recognizing all Sundays as non-working week offs.
+App Experience & Communication
+**Adaptive Theming**: Seamless switching between Light Mode, Dark Mode, and automatic synchronization with the host mobile operating system.
+**Local & Cloud Notifications**: Instant notification alerts for check-ins, check-outs, task additions, leave updates, and break events.
+**In-App Notification Center**: Filter notifications by category (`Unread`, `Attendance`, `Tasks`, `Leaves`, `EOD`) with mark-all-as-read functionality.
+**Built-in Chat Box**: Integrated support and communication channel with quick reply suggestions.
+**Help & Support Hub**: Direct contact channels (phone, email), frequently asked questions (FAQs), and ticket submission.
+**Remote App Control**: Cloud-driven maintenance mode handling, forced update dialogs, and urgent announcement popups.
+---
+Technology Stack
+--- TABLE START ---
+Layer | Technology / Library | Purpose
+**Framework** | Flutter (Dart SDK `^3.12.0`) | Cross-platform mobile application development
+**UI Design System** | Material 3, Custom Design System | Modern aesthetic, tailored color palette, responsive typography
+**State & Theme** | Native `ChangeNotifier`, `InheritedNotifier` | Lightweight, reactive state management and theme scoping
+**Computer Vision** | `google_mlkit_face_detection` (`^0.10.0`) | Face detection, landmark extraction, and head pose analysis
+**Machine Learning** | `tflite_flutter`, `image` (`^4.10.1`) | MobileFaceNet model inference (128D embedding extraction)
+**Geofencing** | `geolocator` (`^14.0.3`) | High-accuracy GPS location capture and distance calculation
+**Authentication** | `firebase_auth` (`^6.6.1`) | User registration, login, and secure session management
+**Database** | `cloud_firestore` (`^6.9.0`) | Real-time NoSQL database for attendance, tasks, leaves, and profiles
+**Cloud Storage** | `firebase_storage` (`^13.5.0`) | Secure storage for profile avatars and media assets
+**Push Alerts** | `firebase_messaging` (`^16.7.0`) | Firebase Cloud Messaging (FCM) background/foreground delivery
+**Local Alerts** | `flutter_local_notifications` (`^22.3.1`) | Immediate on-device heads-up notifications and action routing
+**Image Utilities** | `image_picker` (`^1.1.2`), `image_cropper` (`^12.2.1`) | Image capture, gallery selection, and profile photo cropping
+**Loading UI** | `skeletonizer` (`^2.1.3`) | Shimmering skeleton placeholders during asynchronous loading
+ |  | 
+**Android Tooling** | Java 17, Desugar JDK Libs `2.1.4`, Proguard | Modern Android runtime, bytecode desugaring, resource shrinking
+--- TABLE END ---
+---
+Application Screens
+The application is structured into cohesive, focused modules:
+--- TABLE START ---
+┌─────────────────────────────────────────────────────────────────┐│                      SplashScreenPage                           ││  (Startup Animation, Remote Maintenance & Auth Route Resolver)  │└────────────────┬───────────────────────────────┬────────────────┘                 │ (Unauthenticated)             │ (Authenticated)                 ▼                               ▼      ┌─────────────────────┐        ┌────────────────────────────┐      │   LoginPage /       │        │   NavigationBarPage        │      │   SignUpPage        │        │   (5 Core Tabs Shell)      │      └──────────┬──────────┘        └──────────┬─────────────────┘                 │                              │                 ▼                              ▼      ┌─────────────────────┐        ├── [Tab 0]: HomePage (Face Punch & Live Timer)      │ FaceRegistrationPage│        ├── [Tab 1]: UpdatePage (Daily EOD Reports)      │ (Biometric Enrollment)       ├── [Tab 2]: TasksPage (Task Management Board)      └─────────────────────┘        ├── [Tab 3]: TabBarScreen (Attendance & History)                                     └── [Tab 4]: ProfilePage (Settings & User Profile)
+--- TABLE END ---
+1. Splash & System Status Screens
+**`SplashScreenPage`**: Animated entry screen featuring pulsing logo effects, background delay sequence, remote maintenance check, and routing to either login or home dashboard.
+2. Authentication & Onboarding
+**`LoginPage`**: Clean authentication form with email and password validation, password visibility toggle, error handling, and redirection to face enrollment if no biometric profile is found.
+**`SignUpPage`**: Employee onboarding form collecting full name, mobile number, email, date of birth (via custom wheel scroller), joining date, and password. Automatically assigns a standardized `DD` company employee identifier.
+**`FaceRegistrationPage`**: Dedicated camera interface guiding the user to align their face within an oval guide. Captures multiple camera frames, validates frontal pose angles, computes 128D embeddings, and registers the biometric profile to Firestore.
+3. Main Navigation Shell (`NavigationBarPage`)
+Hosts a floating, curved bottom navigation bar with haptic feedback and smooth tab transitions across five primary screens:
+**Tab 0: Home (`HomePage`)**: The primary attendance dashboard.
+**Tab 1: Update (`UpdatePage`)**: Daily End-Of-Day progress tracking.
+**Tab 2: Tasks (`TasksPage`)**: Daily task management.
+**Tab 3: Attendance (`TabBarScreen`)**: Calendar and chronological history.
+**Tab 4: Profile (`ProfilePage`)**: Employee information and app preferences.
+4. Home & Punch Interface (`HomePage`)
+**Punch Header**: Displays company logo, employee greeting, and access to the Notification Center.
+**Work Status Card**: Real-time status indicator (`Not Checked In`, `Working`, `On Break`, `Completed`), live working clock, check-in/out timestamps, and a dynamic action button for punch-in, punch-out, and break management.
+**Working Statistics**: Metric tiles showing standard 8h target, effective productive hours, extra time worked, and break minutes taken.
+**Recent Activity Section**: Feed of the day's events (Punch In, Break Start, Resume, Punch Out).
+**Monthly Summary**: High-level counters for Present days, Half days, Leaves, and Absents.
+**EOD Quick Preview**: Card showing today's EOD filing status with one-tap navigation to edit.
+5. Biometric Face Scanner (`FaceScannerPage`)
+Full-screen camera scanner with a biometric oval scanning HUD and animated scanner beam.
+Displays real-time status feedback: face detection status, head angle alignment, and live cosine similarity percentage.
+Triggers success and returns scan data only after 3 consecutive frames meet or exceed the verification threshold.
+6. Daily Reports (`UpdatePage`)
+Lists historical EOD submissions with task details, tomorrow's plan, roadblocks, and hours spent.
+Modal bottom sheet (`showEodBottomSheet`) allowing employees to file or update their daily progress report.
+7. Task Management (`TasksPage`)
+Filterable task board with filter chips: `All`, `Pending`, `In Progress`, `Completed`.
+Floating creation sheet (`showAddTaskBottomSheet`) for adding tasks with project name, priority level, due date, and detailed description.
+Task detail sheet (`showTaskDetailsBottomSheet`) to view metadata, change status, or mark tasks as completed.
+8. Attendance Calendar & History (`TabBarScreen`)
+**Attendance Calendar (`CalendarAttendancePage`)**: Monthly grid displaying status for each day with color indicators. Includes a day detail card and leave request interface.
+**Attendance History (`HistoryPage`)**: Chronological cards showing check-in time, check-out time, break time, total hours vs. 8h standard, overtime indicator, and status badge.
+9. Profile & Settings (`ProfilePage`)
+**Profile Header**: Displays employee avatar, name, designation, email, and employee ID.
+**Personal Details Card**: Overview of phone number, department, joining date, and locked birth date.
+**Settings List**:
+Notification toggle
+Match Device Theme switch
+Dark Theme explicit switch
+Chat Box navigation
+Help & Support navigation
+Privacy Policy viewer
+Logout confirmation modal
+10. Secondary Pages
+**`EditProfilePage`**: Edit personal details, department, and designation, with avatar photo selection and crop.
+**`ChatBoxPage`**: In-app support chat interface with simulated team assistant and quick reply prompts.
+**`HelpAndSupportPage`**: Direct phone and email contact buttons, expandable FAQ tiles, and support ticket submission form.
+**`PrivacyPolicyPage`**: Outlines corporate privacy guidelines regarding biometric templates, GPS checks, and data retention.
+**`ChangePasswordPage`**: Form to validate current password and set a new secure password.
+**`NotificationsPage`**: Dedicated inbox displaying filtered activity alerts with mark-all-as-read support.
+---
+Attendance System
+The attendance engine enforces strict business logic to ensure fair, transparent, and automated work evaluation:
+Shift Timings & Cutoffs
+--- TABLE START ---
+Parameter | Value | Description
+**Shift Start Time** | `10:30 AM` | Official office working start time
+**Late Arrival Cutoff** | `10:50 AM` | 20-minute grace window; arrivals after 10:50 AM result in Half Day
+**Shift End Time** | `06:30 PM` | Official office closing time; departures before 06:30 PM result in Half Day
+**Standard Daily Shift** | `8 Hours` (480 mins) | Standard benchmark for a full working day
+**Allowed Break Time** | `45 Minutes` | Daily permitted break allowance; extra breaks reduce productive hours
+**Geofence Radius** | `50 Meters` | Maximum allowed distance from office GPS coordinates
+--- TABLE END ---
+Daily Attendance Status Rules
+--- TABLE START ---
+                      ┌───────────────────────┐                      │ Employee Initiates    │                      │ Check-In / Check-Out  │                      └───────────┬───────────┘                                  │                                  ▼                      ┌───────────────────────┐                      │ GPS Within 50m of     │                      │ Office Coordinates?   │                      └─────┬───────────┬─────┘                        YES │           │ NO                            │           └──► [REJECT: Out of Office Bounds]                            ▼                      ┌───────────────────────┐                      │ Face Match >= 65% on  │                      │ 3 Consecutive Frames? │                      └─────┬───────────┬─────┘                        YES │           │ NO                            │           └──► [REJECT: Biometric Mismatch]                            ▼                      ┌───────────────────────┐                      │ Attendance Recorded   │                      └───────────┬───────────┘                                  │                 ┌────────────────┴────────────────┐                 ▼                                 ▼       [Check-In <= 10:50 AM]            [Check-In > 10:50 AM]                 AND                               OR       [Check-Out >= 06:30 PM]           [Check-Out < 06:30 PM]                 │                                 │                 ▼                                 ▼           ┌───────────┐                     ┌───────────┐           │ FULL DAY  │                     │ HALF DAY  │           └───────────┘                     └───────────┘
+--- TABLE END ---
+**Full Day**: Awarded only when Check-In occurs at or before **10:50 AM** AND Check-Out occurs at or after **06:30 PM**.
+**Half Day**: Triggered if the employee checks in after 10:50 AM OR leaves before 06:30 PM. Overtime worked late does not compensate for early departure or late arrival.
+**Overtime**: Productive time worked strictly after **06:30 PM** is logged separately as overtime (e.g., `+01h 15m`).
+**Productive Work Duration Formula**:
+$$\text{Productive Working Duration} = (\text{Check-Out Time} - \text{Check-In Time}) - \text{Total Break Duration}
+**Sundays / Week Offs**: Every Sunday is automatically marked as **Week Off** in calendar calculations.
+**Absent**: Any past non-Sunday working date without check-in records is calculated as **Absent**.
+---
+Face Authentication
+Biometric authentication in Dot Shot Digital Attendance operates entirely on-device to maximize speed, privacy, and reliability.
+--- TABLE START ---
+┌─────────────────┐     ┌──────────────────────┐     ┌────────────────────────┐│  Camera Stream  │ ──► │  Google ML Kit       │ ──► │  Bounding Box &        ││  (Front Sensor) │     │  Face Detection      │     │  Pose Angle Filtering  │└─────────────────┘     └──────────────────────┘     └───────────┬────────────┘                                                                 │                                                                 ▼┌─────────────────┐     ┌──────────────────────┐     ┌────────────────────────┐│ Cosine Match    │ ◄── │  L2 Normalization    │ ◄── │  MobileFaceNet TFLite  ││ Threshold >= 65%│     │  (Unit 128D Vector)  │     │  Embedding (128-dim)   │└────────┬────────┘     └──────────────────────┘     └────────────────────────┘         │         ▼┌─────────────────────────────────┐│ 3 Consecutive Stable Hits       │ ──► Attendance Verified & Unlocked└─────────────────────────────────┘
+--- TABLE END ---
+Biometric Pipeline Details
+**Camera Frame Streaming**: Live frames are captured via the front camera and processed in real time.
+**Face Detection & Head Pose Analysis**: Google ML Kit detects the presence of a face and evaluates head rotation angles (`headEulerAngleY` for yaw, `headEulerAngleX` for pitch, `headEulerAngleZ` for roll). Angles exceeding 25° are filtered out to prevent distorted perspectives.
+**Liveness Validation Challenges**: Supported challenge-response checks evaluate:
+*Look Straight*: Head angles within 12° of center.
+*Eye Blink*: Eye open probabilities dropping below 0.25 on both eyes.
+*Head Turn*: Rotating head left or right (yaw between 15° and 40°).
+*Smile*: Smile probability exceeding 0.65.
+**MobileFaceNet Embedding Extraction**: The cropped, aligned facial region is fed into the quantized MobileFaceNet TensorFlow Lite model (`mobile_face_net.tflite`), generating a 128-dimensional floating point representation.
+**L2 Vector Normalization**: The raw vector is normalized to a unit sphere ($\|v\|_2 = 1.0$) to enable scale-invariant geometric comparison.
+**Cosine Similarity Evaluation**: The scanned vector is compared with the registered baseline vector using cosine similarity:
+$$\text{Similarity}(A, B) = \frac{A \cdot B}{\|A\| \|B\|}
+**Verification Rule**: Similarity must be $\ge 0.65$ (65%) across 3 consecutive frames to confirm identity and complete attendance logging.
+---
+Leave Management
+The leave management system provides an interactive calendar workflow for submitting and reviewing leave requests:
+**Calendar Date Picker**: Tap any valid upcoming working day on the calendar to initiate a leave request.
+**Multi-Date Selection**: Select single days or continuous/scattered date ranges.
+**Validation Rules**: Past dates, Sundays (week offs), and dates with existing pending/approved leaves cannot be selected.
+**Leave Categorization**:
+Personal Work
+Sick Leave
+Emergency Leave
+Half Day Leave
+Casual Leave
+**Reason & Documentation**: Employees submit a detailed reason with each application.
+**Visual Status Tracking**:
+`Pending`: Yellow status indicator.
+`Approved`: Purple badge (`#A855F7`) highlighted on the calendar grid.
+`Rejected`: Reset status allowing re-application.
+**Edit & Cancel**: Leaves can be edited or withdrawn before managerial approval.
+---
+Task Management
+The integrated task manager enables employees to organize daily deliverables alongside their attendance logs:
+**Task Creation**: Add tasks with title, project name (defaults to "General"), detailed description, due date, and priority.
+**Priority Levels**:
+`High`: Red priority tag.
+`Medium`: Amber priority tag.
+`Low`: Green priority tag.
+**Status Lifecycle**:
+$$\text{Pending} \longrightarrow \text{In Progress} \longrightarrow \text{Completed}
+**Filtering**: Instant tab filtering by status chips (`All`, `Pending`, `In Progress`, `Completed`).
+**Interactive Details Sheet**: Tap any task card to open the detail sheet, view creator info, change status, or mark as completed.
+**Automated Alerts**: Creating or updating a task triggers an immediate confirmation notification.
+---
+Notification System
+The application incorporates a two-tier notification architecture combining background cloud push messaging with immediate local heads-up alerts.
+Notification Architecture
+**Firebase Cloud Messaging (FCM)**: Handles remote push notifications, background message handling, and user topic routing.
+**Flutter Local Notifications Plugin**: Dispatches immediate high-priority local notifications with sound, vibration, and custom icons.
+**Notification Channel**: Configured under Android notification channel `attendance_notifications` ("Attendance Notifications").
+Automated Event Triggers
+--- TABLE START ---
+Event | Notification Title | Description
+**Check-In** | `Check-in Successful` | Attendance marked upon successful face and GPS verification
+**Check-Out** | `Check-out Successful` | Attendance finalized with recorded work duration and status
+**Break Started** | `Break Started` | Notifies user that break time is actively accumulating
+**Work Resumed** | `Work Resumed` | Notifies user that productive work timer has resumed
+**Task Added** | `Task Added` | Confirms task title has been logged in the board
+**Task Updated** | `Task Updated` | Confirms change of task status (e.g., to Completed)
+**Leave Filed** | `Leave Request Submitted` | Confirms leave submission for selected dates
+**Leave Updated** | `Leave Request Updated` | Confirms changes made to pending leave details
+**EOD Sent** | `EOD Sent` | Confirms daily end-of-day report has been recorded
+**Profile Saved** | `Profile Updated` | Confirms profile changes written to cloud storage
+--- TABLE END ---
+In-App Notification Center
+Accessible via the bell icon on the home dashboard.
+Displays unread badges, timestamped activity logs, and actionable categories (`All`, `Unread`, `Attendance`, `Tasks`, `Leaves`, `EOD`).
+Supports one-tap "Mark all as read" and deep navigation to relevant screens upon tapping an alert.
+---
+Profile Management
+The profile module serves as the central identity and configuration dashboard for each employee:
+**Standardized Employee Identifier**: Automatically generates a unique company ID in the format:
+$$\text{"DD"} + \text{[Initials]} + \text{[3-Digit Random Number] \quad (e.g., Vikas Patel } \to \text{"DDVP203")}
+**Profile Header**: Displays avatar, full name, official designation, email, and employee ID badge.
+**Personal Details**: Displays verified phone number, assigned department, joining date, and date of birth.
+**Locked Birthday Security Policy**: Date of birth can be configured once during registration; subsequent edits are locked to prevent record falsification.
+**Avatar Management**: Upload profile photos via camera or device gallery, complete with square cropping (`UCropActivity`). Images are stored in cloud storage with automatic fallback to document storage.
+**Quick Links**: Integrated shortcuts to the Chat Box, Help & Support, Privacy Policy, and secure account sign-out.
+---
+Document Vault
+The Document Vault architecture within Dot Shot Digital Attendance provides secure digital storage for sensitive employee credentials, identity assets, and verification records.
+Vault Security Features
+**Biometric Template Isolation**: 128-dimensional facial embedding vectors are stored under user-specific document scopes in Firestore. Raw images captured during daily check-ins are processed in memory and never persisted, ensuring privacy.
+**Owner-Bound Security Rules**: Strict Firestore rules ensure that employee credentials and biometric templates can only be read or written by the authenticated owner:
+--- TABLE START ---
+  match /users/{userId} {    allow read, write: if request.auth != null && request.auth.uid == userId;  }
+--- TABLE END ---
+**Immutable Attendance Records**: Historical attendance entries cannot be deleted, ensuring audit compliance:
+--- TABLE START ---
+  match /attendance/{attendanceId} {    allow delete: if false;  }
+--- TABLE END ---
+**Identity Assets**: Employee profile photos and verification records are stored with content-type enforcement and linked directly to the user's verified identity.
+---
+Firebase Integration
+The application uses Firebase services at a high level for authentication, real-time data synchronization, cloud storage, and push notifications:
+--- TABLE START ---
+                          ┌───────────────────────────┐                          │   Flutter Client App      │                          └─────────────┬─────────────┘                                        │         ┌──────────────────┬───────────┴───────────┬──────────────────┐         ▼                  ▼                       ▼                  ▼┌─────────────────┐ ┌───────────────┐     ┌──────────────────┐ ┌───────────────┐│  Firebase Auth  │ │Cloud Firestore│     │ Firebase Storage │ │  Firebase FCM ││ (User Sessions) │ │(Real-time DB) │     │ (Avatars/Media)  │ │ (Push Alerts) │└─────────────────┘ └───────────────┘     └──────────────────┘ └───────────────┘
+--- TABLE END ---
+**Firebase Authentication**: Manages employee registration, email/password login, token refreshes, and secure session persistence.
+**Cloud Firestore**: Acts as the real-time NoSQL database powering reactive streams for attendance logs, task items, leave requests, daily EOD updates, and notifications.
+**Firebase Storage**: Stores profile photos and media assets with support for automatic download URL resolution.
+**Firebase Cloud Messaging (FCM)**: Delivers remote push notifications and synchronizes device tokens with user profiles.
+---
+Database Overview
+The Firestore database is organized into the following primary collections:
+--- TABLE START ---
+Firestore Root├── users/                [Employee profiles, credentials, 128D biometric embeddings, FCM tokens]├── attendance/           [Daily punch logs, GPS coordinates, break intervals, working hours]├── leave_requests/       [Leave applications, date arrays, leave types, approval statuses]├── tasks/                [Assigned tasks, priorities, project categories, completion states]├── eod_reports/          [Daily end-of-day progress logs, accomplishments, blockers, hours]└── notifications/        [In-app notification records, event types, read/unread states]
+--- TABLE END ---
+Collection Schemas (High Level)
+1. `users`
+**Document ID**: Firebase Auth `uid`
+**Fields**: `Username`, `EmailAddress`, `MobileNumber`, `Department`, `Designation`, `empId`, `joiningDate`, `birthday`, `photoUrl`, `faceEmbedding` (128-element float array), `faceRegistered` (boolean), `faceModelVersion` (`mobilefacenet_v1`), `fcmToken`, `createdAt`.
+2. `attendance`
+**Document ID**: `{employeeId}_{YYYY-MM-DD}`
+**Fields**: `uid`, `employeeId`, `date` (`YYYY-MM-DD`), `checkInTime` (Timestamp), `checkOutTime` (Timestamp), `status` (`Working`, `FULL DAY`, `HALF DAY`, `Leave`), `workingHours`, `checkInLatitude`, `checkInLongitude`, `checkOutLatitude`, `checkOutLongitude`, `locationVerified` (boolean), `breaks` (array of `{startTime, endTime}`), `isOnBreak` (boolean), `breakMinutes`, `totalBreakMinutes`, `extraTimeMinutes`, `extraTime` (e.g. `+01h 00m`).
+3. `leave_requests`
+**Document ID**: Auto-generated
+**Fields**: `userId`, `employeeId`, `date` (primary date), `selectedDates` (array of `YYYY-MM-DD`), `totalDays`, `leaveType` (e.g. `Sick Leave`), `reason`, `status` (`Pending`, `Approved`, `Rejected`), `appliedAt`.
+4. `tasks`
+**Document ID**: Auto-generated
+**Fields**: `title`, `project`, `description`, `priority` (`High`, `Medium`, `Low`), `status` (`Pending`, `In Progress`, `Completed`), `assignedTo`, `assignedBy`, `dueDate`, `createdAt`.
+5. `eod_reports`
+**Document ID**: `{uid}_{YYYY-MM-DD}`
+**Fields**: `userId`, `date`, `tasksAccomplished`, `plansTomorrow`, `blockers`, `hoursWorked`, `submittedAt`.
+6. `notifications`
+**Document ID**: Auto-generated
+**Fields**: `targetUid`, `title`, `message`, `type` (`check_in`, `task_added`, etc.), `isRead` (boolean), `timestamp`, `extraData` (map).
+---
+Light / Dark Mode
+Dot Shot Digital Attendance features a custom-built, native theming engine built on Flutter's ChangeNotifier and InheritedNotifier (ThemeController & ThemeScope), operating independently of third-party frameworks.
+Theming Modes
+**Match Device Theme (Default)**: Automatically tracks mobile operating system brightness in real time using `WidgetsBindingObserver`.
+**Dark Theme**: Deep midnight theme designed for low-light environments.
+**Light Theme**: High-contrast, clean corporate theme with light gray backgrounds and crisp card surfaces.
+Core Color Palette
+--- TABLE START ---
+Token | Light Theme | Dark Theme | Purpose
+**Brand Primary** | `#FF6500` | `#FF6500` | Signature Dot Shot orange brand accent
+**Brand Accent** | `#FFA800` | `#FFA800` | Secondary orange gradient highlight
+**Scaffold Background** | `#F5F7FA` | `#05080C` | Root page background
+**Card / Surface** | `#FFFFFF` | `#0D131F` | Container cards and modal sheets
+**Secondary Surface** | `#F0F3F8` | `#111927` | Inner containers and list tiles
+**Primary Text** | `#0F17 |  | 
+--- TABLE END ---
+2A | #F5F7FA` | Headings and primary body copy |
+--- TABLE START ---
+**Secondary Text** | `#64748B` | `#8A95A8` | Captions, subtitles, and labels
+**Border / Divider** | `#E2E8F0` | `#202C3E` | Outlines and structural dividers
+**Success / Green** | `#32D69F` | `#32D69F` | Present status, full day, completed tasks
+**Warning / Yellow** | `#FFC329` | `#FFC329` | Half Day status, pending items
+**Danger / Red** | `#EF3155` | `#EF3155` | Absent status, high priority, errors
+**Info / Blue** | `#3B82F6` | `#3B82F6` | Week off badges, informational alerts
+**Leave / Purple** | `#A855F7` | `#A855F7` | Approved leave badges on calendar
+--- TABLE END ---
+---
+Application Flow
+--- TABLE START ---
+flowchart TD    Start([App Launch]) --> Splash[SplashScreenPage]    Splash --> RemoteCheck{Remote Config\nActive?}    RemoteCheck -- Maintenance / Force Update --> StatusPage[AppStatusPage]    RemoteCheck -- Normal --> AuthCheck{User\nLogged In?}    AuthCheck -- No --> Login[LoginPage]    Login -- New User --> SignUp[SignUpPage]    SignUp --> GenEmpId[Generate DD Employee ID]    GenEmpId --> EnrollFace[FaceRegistrationPage]    Login -- Existing User --> FaceCheck{Face Enrolled\n& Current?}    FaceCheck -- No --> EnrollFace    EnrollFace --> MainNav[NavigationBarPage]    FaceCheck -- Yes --> MainNav    AuthCheck -- Yes --> MainNav    MainNav --> HomeTab[Home: Punch & Timer]    MainNav --> EodTab[Update: Daily EOD]    MainNav --> TasksTab[Tasks: Task Board]    MainNav --> AttendTab[Attendance: Calendar & History]    MainNav --> ProfileTab[Profile: Settings & Details]    HomeTab --> PunchAction[Tap Punch In / Out]    PunchAction --> GPSCheck{GPS Within\n50m Office?}    GPSCheck -- No --> GPSError[Show Out-of-Bounds Error]    GPSCheck -- Yes --> OpenScanner[FaceScannerPage]    OpenScanner --> DetectFace[Google ML Kit Detection]    DetectFace --> Liveness[Evaluate Pose & Liveness]    Liveness --> MobileNet[MobileFaceNet 128D Embedding]    MobileNet --> CosineMatch{Cosine Similarity\n>= 65% for 3 Frames?}    CosineMatch -- No --> ScanFail[Show Match Failed Error]    CosineMatch -- Yes --> SaveAttendance[Record Attendance in Firestore]    SaveAttendance --> CalcStatus[Calculate Full Day / Half Day Status]    CalcStatus --> TriggerNotif[Dispatch Local Notification]    TriggerNotif --> HomeTab
+--- TABLE END ---
+---
+Installation & Setup
+Prerequisites
+**Flutter SDK**: Version `3.12.0` or higher
+**Dart SDK**: Compatible with Flutter SDK
+**Java Development Kit**: JDK 17
+**Android Studio** / **VS Code** with Flutter and Dart extensions
+**Physical Android Device** (recommended for camera, ML Kit, and GPS testing) or an Android Emulator configured with virtual camera and location playback.
+Step 3: Firebase Configuration
+Ensure the `google-services.json` file is placed in the Android app directory:
+--- TABLE START ---
+   android/app/google-services.json
+--- TABLE END ---
+Confirm the Android package name matches:
+--- TABLE START ---
+   com.example.dot_shot_digital_attendance
+--- TABLE END ---
+Step 4: Asset Verification
+Ensure the following core assets exist in the project:
+--- TABLE START ---
+assets/└── models/    └── mobile_face_net.tflite     # MobileFaceNet quantized TFLite modelassets/images/    └── ...all/images/    ├── logo_application.jpeg
+--- TABLE END ---
+Project Summary
+Dot Shot Digital Attendance delivers a reliable, fully featured digital workforce management solution tailored for modern corporate environments. By integrating on-device artificial intelligence with cloud-backed synchronization, the system provides:
+**Security & Integrity**: On-device facial recognition and GPS geofencing eliminate buddy punching and unauthorized off-site check-ins.
+**Operational Clarity**: Automated shift calculation, live productive working timers, break management, and overtime tracking remove ambiguities in work records.
+**Comprehensive Utility**: From daily tasks and EOD reports to multi-day leave requests and real-time team support chat, employees manage their workday through a single app.
+**Refined User Experience**: Native adaptive theming, fluid animations, skeleton loading states, and instant notifications create a polished, dependable mobile tool.
+---
+*Dot Shot Digital Attendance — Secure, Intelligent, and Reliable Workforce Management.*

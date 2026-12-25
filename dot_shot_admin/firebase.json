@@ -1,0 +1,32 @@
+{
+  "functions": {
+    "source": "functions"
+  },
+  "firestore": {
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  },
+  "flutter": {
+    "platforms": {
+      "android": {
+        "default": {
+          "projectId": "dotshot-digital-attendance",
+          "appId": "1:504808116509:android:599757f54b37fa4ac091f4",
+          "fileOutput": "android/app/google-services.json"
+        }
+      },
+      "dart": {
+        "lib/firebase_options.dart": {
+          "projectId": "dotshot-digital-attendance",
+          "configurations": {
+            "android": "1:504808116509:android:599757f54b37fa4ac091f4",
+            "ios": "1:504808116509:ios:18850afb76656b4ac091f4",
+            "macos": "1:504808116509:ios:18850afb76656b4ac091f4",
+            "web": "1:504808116509:web:cb09fa27b172e221c091f4",
+            "windows": "1:504808116509:web:0c8feb5291ff7f0ec091f4"
+          }
+        }
+      }
+    }
+  }
+}

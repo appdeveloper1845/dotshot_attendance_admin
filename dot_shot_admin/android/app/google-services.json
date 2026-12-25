@@ -1,0 +1,48 @@
+{
+  "project_info": {
+    "project_number": "504808116509",
+    "project_id": "dotshot-digital-attendance",
+    "storage_bucket": "dotshot-digital-attendance.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:504808116509:android:599757f54b37fa4ac091f4",
+        "android_client_info": {
+          "package_name": "com.example.dot_shot_admin"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyB7zIA0ixxk6Uh7atLohT6JfIUYs0bPSHU"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:504808116509:android:0c9325d9a2021d50c091f4",
+        "android_client_info": {
+          "package_name": "com.example.dot_shot_digital_attendance"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyB7zIA0ixxk6Uh7atLohT6JfIUYs0bPSHU"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -1,0 +1,51 @@
+
+name: dot_shot_admin
+description: "A new Flutter project."
+publish_to: 'none'
+
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.12.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  cupertino_icons: ^1.0.8
+  shared_preferences: ^2.5.5
+  intl: ^0.20.3
+  google_fonts: ^8.2.1
+  image_picker: ^1.2.3
+  firebase_core: ^4.15.0
+  firebase_auth: ^6.7.0
+  cloud_firestore: ^6.10.0
+  firebase_storage: ^13.6.0
+  firebase_messaging: ^16.7.0
+  flutter_local_notifications: ^19.0.0
+  csv:
+  file_saver:
+  pdf: ^3.11.1
+  printing: ^5.13.2
+  path_provider: ^2.1.5
+  share_plus: ^10.1.4
+  googleapis_auth: ^2.3.4
+  http: ^1.6.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  flutter_launcher_icons: ^0.14.4
+
+flutter_launcher_icons:
+  android: true
+  ios: true
+  image_path: "all/images/dotshotdingital.png"
+  min_sdk_android: 21
+
+flutter:
+  uses-material-design: true
+
+  assets:
+    - all/images/

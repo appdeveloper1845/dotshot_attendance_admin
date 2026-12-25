@@ -1,0 +1,178 @@
+﻿rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Helper functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function getUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && (
+        getUserData().role == 'admin' ||
+        request.auth.token.email == 'admin@dotshot.com' ||
+        request.auth.token.role == 'admin'
+      );
+    }
+
+    function isManager() {
+      return isAuthenticated() && (
+        getUserData().role == 'manager' ||
+        isAdmin()
+      );
+    }
+
+    function isOwner(uid) {
+      return isAuthenticated() && request.auth.uid == uid;
+    }
+
+    // Users Collection
+    match /users/{userId} {
+      allow read: if isAuthenticated() && (isOwner(userId) || isManager());
+      allow create: if isAuthenticated() && (
+        isAdmin() ||
+        (isOwner(userId) && request.resource.data.role != 'admin')
+      );
+      allow update: if isAuthenticated() && (
+        isAdmin() ||
+        (isOwner(userId) && request.resource.data.role == resource.data.role)
+      );
+      allow delete: if isAdmin();
+
+      // Notifications Subcollection
+      match /notifications/{notificationId} {
+        allow read, update: if isAuthenticated() && (isOwner(userId) || isAdmin());
+        allow create: if isAuthenticated();
+        allow delete: if isAuthenticated() && (isOwner(userId) || isAdmin());
+      }
+
+      // FCM Tokens Subcollection
+      match /fcm_tokens/{tokenId} {
+        allow read, write: if isAuthenticated() && (isOwner(userId) || isAdmin());
+      }
+    }
+
+    // Attendance Collection
+    // Document ID pattern: {employeeId}_{YYYY-MM-DD}
+    match /attendance/{attendanceId} {
+      allow read: if isAuthenticated() && (
+        isAdmin() ||
+        isManager() ||
+        resource.data.uid == request.auth.uid ||
+        resource.data.employeeId == getUserData().employeeId
+      );
+      allow create, update: if isAuthenticated() && (
+        isAdmin() ||
+        request.resource.data.uid == request.auth.uid ||
+        request.resource.data.employeeId == getUserData().employeeId
+      );
+      allow delete: if isAdmin();
+    }
+
+    // Leave Requests Collection
+    match /leave_requests/{requestId} {
+      allow read: if isAuthenticated() && (
+        isAdmin() ||
+        isManager() ||
+        resource.data.userId == request.auth.uid ||
+        resource.data.uid == request.auth.uid ||
+        resource.data.employeeId == getUserData().employeeId ||
+        resource.data.empId == getUserData().employeeId
+      );
+      allow create: if isAuthenticated() && (
+        isAdmin() ||
+        isManager() ||
+        (
+          (request.resource.data.userId == request.auth.uid || request.resource.data.uid == request.auth.uid || request.resource.data.employeeId == getUserData().employeeId || request.resource.data.empId == getUserData().employeeId) &&
+          request.resource.data.status == 'Pending'
+        )
+      );
+      allow update: if isAuthenticated() && (
+        isAdmin() ||
+        isManager() ||
+        (
+          (resource.data.userId == request.auth.uid || resource.data.uid == request.auth.uid || resource.data.employeeId == getUserData().employeeId || resource.data.empId == getUserData().employeeId) &&
+          resource.data.status == 'Pending' &&
+          request.resource.data.status == 'Pending'
+        )
+      );
+      allow delete: if isAdmin() || (
+        isAuthenticated() &&
+        (resource.data.userId == request.auth.uid || resource.data.uid == request.auth.uid || resource.data.employeeId == getUserData().employeeId || resource.data.empId == getUserData().employeeId) &&
+        resource.data.status == 'Pending'
+      );
+    }
+
+    // Tasks Collection
+    match /tasks/{taskId} {
+      allow read: if isAuthenticated();
+      allow create, delete: if isAdmin() || isManager();
+      allow update: if isAuthenticated() && (
+        isAdmin() ||
+        isManager() ||
+        resource.data.assignedTo == request.auth.uid ||
+        resource.data.assignedEmployeeId == getUserData().employeeId
+      );
+    }
+
+    // EOD Reports Collection
+    // Document ID pattern: {uid}_{YYYY-MM-DD}
+    match /eod_reports/{reportId} {
+      allow read: if isAuthenticated() && (
+        isAdmin() ||
+        isManager() ||
+        resource.data.uid == request.auth.uid
+      );
+      allow create, update: if isAuthenticated() && (
+        isAdmin() ||
+        isManager() ||
+        request.resource.data.uid == request.auth.uid
+      );
+      allow delete: if isAdmin();
+    }
+
+    // Support Chat Collection
+    // Conversation parent document
+    match /chats/{employeeUid} {
+      allow read, write: if isAuthenticated() && (
+        isOwner(employeeUid) ||
+        isAdmin() ||
+        isManager()
+      );
+
+      // Messages subcollection
+      match /messages/{messageId} {
+        allow read, create, update: if isAuthenticated() && (
+          isOwner(employeeUid) ||
+          isAdmin() ||
+          isManager()
+        );
+        allow delete: if isAdmin();
+      }
+    }
+
+    // Admin Notifications Collection (Strict Admin Access)
+    match /admin_notifications/{notificationId} {
+      allow read, update, delete: if isAuthenticated() && isAdmin();
+      allow create: if isAuthenticated();
+    }
+
+    // Admin Users & FCM Tokens Collection
+    match /admin_users/{adminUid} {
+      allow read, write: if isAuthenticated() && (isOwner(adminUid) || isAdmin());
+
+      match /fcm_tokens/{tokenId} {
+        allow read, write: if isAuthenticated() && (isOwner(adminUid) || isAdmin());
+      }
+    }
+
+    // Admin Tokens Global Collection
+    match /admin_tokens/{tokenId} {
+      allow read, write: if isAuthenticated();
+    }
+  }
+}
