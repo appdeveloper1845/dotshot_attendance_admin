@@ -35,6 +35,12 @@ class AppConstants {
   static const String colAdminUsers = 'admin_users';
   static const String colFcmTokens = 'fcm_tokens';
   static const String colAdminLeaves = 'admin_leaves';
+  static const String colPushDispatchQueue = 'push_dispatch_queue';
+  static const String colTodayNotes = 'today_notes';
+  static const String colSupportTickets = 'support_tickets';
+  static const String colSettings = 'settings';
+  static const String colPayroll = 'payroll_records';
+  static const String colPayrollRevisions = 'revisions';
 
   // Storage Folders
   static const String storageProfileImages = 'profile_images';

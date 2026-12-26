@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart';
 import '../core/services/firestore_service.dart';
+import '../core/utils/string_utils.dart';
 import 'employee.dart';
 
 class EodReport {
@@ -43,6 +44,8 @@ class EodReport {
     this.createdAt,
     this.updatedAt,
   });
+
+  bool get isReviewed => reviewedBy != null && reviewedBy!.trim().isNotEmpty;
 
   EodReport copyWith({
     String? id,
@@ -94,7 +97,11 @@ class EodReport {
     final data = doc.data() ?? {};
     final docId = doc.id;
 
-    final uid = (data['userId'] ?? data['uid'] ?? '').toString();
+    final uid = (data['userId'] ?? data['uid'] ?? '').toString().trim();
+    final rawEmpId = (data['employeeId'] ?? data['empId'] ?? data['employee_id'] ?? '')
+        .toString()
+        .trim();
+    final effectiveEmpId = rawEmpId.isNotEmpty ? rawEmpId : uid;
     final rawDate = (data['date'] ?? '').toString();
     final project = (data['project'] ?? 'GENERAL').toString().toUpperCase();
 
@@ -167,9 +174,9 @@ class EodReport {
     return EodReport(
       id: docId,
       userId: uid,
-      employeeId: uid,
+      employeeId: effectiveEmpId,
       employeeName: empName.isNotEmpty ? empName : 'Developer',
-      initials: generateInitials(empName),
+      initials: StringUtils.generateInitials(empName),
       date: rawDate,
       project: project,
       description: tasksList.isNotEmpty ? tasksList.first : remark,
@@ -206,12 +213,6 @@ class EodReport {
     };
   }
 
-  static String generateInitials(String name) {
-    final parts = name.trim().split(RegExp(r'\s+'));
-    if (parts.isEmpty || parts[0].isEmpty) return 'EM';
-    if (parts.length == 1) {
-      return parts[0].substring(0, parts[0].length >= 2 ? 2 : 1).toUpperCase();
-    }
-    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
-  }
+  static String generateInitials(String name) =>
+      StringUtils.generateInitials(name);
 }

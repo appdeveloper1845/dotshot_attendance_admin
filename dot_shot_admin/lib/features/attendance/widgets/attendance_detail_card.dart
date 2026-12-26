@@ -4,7 +4,7 @@ import '../../../app/theme/app_colors.dart';
 import '../../../app/theme/app_dimensions.dart';
 import '../../../app/theme/app_text_styles.dart';
 import '../../../models/attendance_record.dart';
-import '../../../repositories/attendance_repository.dart';
+import '../controllers/attendance_controller.dart';
 import '../../../widgets/common/action_button.dart';
 import '../../../widgets/common/employee_avatar.dart';
 import '../../../widgets/common/status_badge.dart';
@@ -13,7 +13,7 @@ class AttendanceDetailCard extends StatelessWidget {
   final AttendanceRecord? record;
   final DateTime selectedDate;
   final VoidCallback? onCorrectPressed;
-  final AttendanceRepository? repository;
+  final AttendanceController? repository;
   final bool isDialogMode;
 
   const AttendanceDetailCard({
@@ -379,6 +379,50 @@ class AttendanceDetailCard extends StatelessWidget {
               ),
             ],
           ),
+
+          // 4a. Forgot Checkout / Missing Checkout callout
+          if (r.isForgotCheckout ||
+              (r.checkInTime != null &&
+                  r.checkOutTime == null &&
+                  !r.isOnLeave &&
+                  !r.isWeekOff &&
+                  !r.isAbsent)) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: AppColors.warning.withValues(alpha: isDark ? 0.14 : 0.1),
+                borderRadius: AppDimensions.roundedMedium,
+                border: Border.all(
+                  color: AppColors.warning.withValues(alpha: 0.45),
+                ),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(
+                    Icons.warning_amber_rounded,
+                    size: 16,
+                    color: AppColors.warning,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      r.isAutoCheckout
+                          ? 'Auto-closed at 10:00 PM IST (Forgot Checkout). Use Edit on Check-Out to enter actual departure time.'
+                          : 'Missing check-out detected. Use Edit on Check-Out to correct this record.',
+                      style: AppTextStyles.caption(
+                        color: isDark
+                            ? AppColors.darkTextPrimary
+                            : AppColors.lightTextPrimary,
+                        weight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
 
           // 4. Leave details if on Leave
           if (r.isOnLeave || (r.leaveType != null && r.leaveType!.isNotEmpty)) ...[

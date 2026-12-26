@@ -42,9 +42,14 @@ class _StatCardState extends State<StatCard> {
     final cardPadding = isMobile ? 12.0 : (isTablet ? 14.0 : 15.0);
 
     return MouseRegion(
+      cursor: widget.onTap != null
+          ? SystemMouseCursors.click
+          : SystemMouseCursors.basic,
       onEnter: (_) => setState(() => _isHovered = true),
       onExit: (_) => setState(() => _isHovered = false),
-      child: AnimatedContainer(
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
         curve: Curves.easeOut,
         transform: Matrix4.translationValues(0.0, _isHovered ? -3.0 : 0.0, 0.0),
@@ -170,6 +175,7 @@ class _StatCardState extends State<StatCard> {
           ],
         ),
       ),
+    ),
     );
   }
 }

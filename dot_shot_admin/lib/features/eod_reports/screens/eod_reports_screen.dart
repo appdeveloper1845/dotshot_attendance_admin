@@ -1,40 +1,64 @@
 import 'package:flutter/material.dart';
+import 'package:get/get.dart' hide ScreenType;
+import 'package:intl/intl.dart';
 import '../../../app/theme/app_colors.dart';
 import '../../../app/theme/app_dimensions.dart';
 import '../../../app/theme/app_text_styles.dart';
 import '../../../core/responsive/screen_type.dart';
 import '../../../models/eod_report.dart';
-import '../../../repositories/eod_repository.dart';
 import '../../../widgets/common/employee_avatar.dart';
 import '../../../widgets/common/empty_state.dart';
 import '../../../widgets/common/search_input.dart';
 import '../../../widgets/common/shimmer_loading.dart';
 import '../../../widgets/common/status_badge.dart';
+import '../controllers/eod_report_controller.dart';
 import '../widgets/eod_detail_dialog.dart';
 
-class EodReportsScreen extends StatefulWidget {
-  final EodRepository eodRepo;
+class EodReportsScreen extends StatelessWidget {
+  final EodReportController? controller;
 
-  const EodReportsScreen({super.key, required this.eodRepo});
+  const EodReportsScreen({super.key, this.controller});
 
-  @override
-  State<EodReportsScreen> createState() => _EodReportsScreenState();
-}
+  EodReportController get _ctrl => controller ?? EodReportController.to;
 
-class _EodReportsScreenState extends State<EodReportsScreen> {
-  static String _monthLabel(int month, int year) {
-    const names = [
-      '', 'January', 'February', 'March', 'April', 'May', 'June',
-      'July', 'August', 'September', 'October', 'November', 'December',
-    ];
-    return '${names[month.clamp(1, 12)]} $year';
+  Future<void> _openDetailDialog(BuildContext context, EodReport report) async {
+    final ctrl = _ctrl;
+    final result = await showDialog<({bool ok, String message})>(
+      context: context,
+      builder: (_) => EodDetailDialog(
+        report: report,
+        canReview: ctrl.canReviewReports,
+        onReview: () => ctrl.reviewReport(report),
+      ),
+    );
+    if (result != null && context.mounted) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          backgroundColor: result.ok ? AppColors.primary : AppColors.error,
+          content: Text(
+            result.message,
+            style: AppTextStyles.body(color: Colors.white),
+          ),
+        ),
+      );
+    }
   }
 
-  void _openDetailDialog(EodReport report) {
-    showDialog(
+  Future<void> _pickDailyDate(BuildContext context) async {
+    final ctrl = _ctrl;
+    final currentMonth = ctrl.selectedMonth.value;
+    final initial = ctrl.selectedDateFilter.value != null
+        ? (DateTime.tryParse(ctrl.selectedDateFilter.value!) ?? currentMonth)
+        : currentMonth;
+    final picked = await showDatePicker(
       context: context,
-      builder: (context) => EodDetailDialog(report: report),
+      initialDate: initial,
+      firstDate: DateTime(2023, 1, 1),
+      lastDate: DateTime(DateTime.now().year + 1, 12, 31),
     );
+    if (picked != null) {
+      ctrl.setDailyDateFilter(DateFormat('yyyy-MM-dd').format(picked));
+    }
   }
 
   @override
@@ -42,38 +66,45 @@ class _EodReportsScreenState extends State<EodReportsScreen> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final screenType = ResponsiveBreakpoints.getScreenType(context);
     final isMobile = screenType == ScreenType.mobile;
-    final repo = widget.eodRepo;
+    final ctrl = _ctrl;
 
-    return ListenableBuilder(
-      listenable: repo,
-      builder: (context, _) {
-        if (repo.isLoading && repo.allReports.isEmpty) {
-          return const EodReportsSkeleton();
-        }
+    return Obx(() {
+      if (ctrl.isLoading.value && ctrl.allReports.isEmpty) {
+        return const EodReportsSkeleton();
+      }
 
-        final reports = repo.reports;
+      final reports = ctrl.filteredReports;
+      final error = ctrl.errorMessage.value;
 
-        return SingleChildScrollView(
+      return RefreshIndicator(
+        color: AppColors.primary,
+        onRefresh: ctrl.refreshReports,
+        child: SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
           padding: EdgeInsets.symmetric(
-            horizontal: isMobile ? 16 : 28,
+            horizontal: isMobile ? 12 : 24,
             vertical: 16,
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Search & Filter Bar
+              if (error != null) ...[
+                _ErrorBanner(
+                  message: error,
+                  onRetry: ctrl.refreshReports,
+                ),
+                const SizedBox(height: 12),
+              ],
               _buildFilterBar(context, isDark, isMobile),
-              
-              SizedBox(height: isMobile ? 14 : 16),
-
-              // Content: Table or Mobile Cards or Empty State
+              SizedBox(height: isMobile ? 12 : 16),
               if (reports.isEmpty)
                 EmptyState(
                   icon: Icons.assignment_outlined,
                   title: 'No EOD Reports Found',
-                  description: 'No daily reports found matching your search query.',
+                  description:
+                      'No daily reports found for ${ctrl.selectedMonthLabel}${ctrl.selectedDateFilter.value != null ? " (${ctrl.selectedDateFilter.value})" : ""}.',
                   actionText: 'Clear Filters',
-                  onAction: () => repo.setSearchQuery(''),
+                  onAction: ctrl.clearFilters,
                 )
               else if (isMobile)
                 ListView.separated(
@@ -89,67 +120,190 @@ class _EodReportsScreenState extends State<EodReportsScreen> {
                 )
               else
                 _buildDesktopTable(context, reports, isDark),
-              SizedBox(height: 460,),
+              const SizedBox(height: 24),
             ],
           ),
-        );
-      },
-    );
+        ),
+      );
+    });
   }
 
   Widget _buildFilterBar(BuildContext context, bool isDark, bool isMobile) {
-    final repo = widget.eodRepo;
+    final ctrl = _ctrl;
+    final months = ctrl.availableMonths;
+    final activeKey = ctrl.selectedMonthKey;
+    final activeDay = ctrl.selectedDateFilter.value;
 
     final searchField = SearchInput(
       hintText: 'Search employee, report content...',
-      initialValue: repo.searchQuery,
-      onChanged: repo.setSearchQuery,
+      initialValue: ctrl.searchQuery.value,
+      onChanged: ctrl.setSearchQuery,
     );
 
-    final monthDropdown = SizedBox(
-      width: isMobile ? double.infinity : 170,
-      height: 42,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14),
-        decoration: BoxDecoration(
-          color: isDark ? AppColors.darkCard : AppColors.lightCard,
-          borderRadius: AppDimensions.roundedMedium,
-          border: Border.all(
-            color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
-            width: 1,
-          ),
+    final monthSelector = Container(
+      height: 40,
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      decoration: BoxDecoration(
+        color: isDark ? AppColors.darkCard : AppColors.lightCard,
+        borderRadius: AppDimensions.roundedMedium,
+        border: Border.all(
+          color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+          width: 1,
         ),
-        child: DropdownButtonHideUnderline(
-          child: DropdownButton<String>(
-            value: repo.selectedMonth,
-            isExpanded: true,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            tooltip: 'Previous Month',
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 28, minHeight: 32),
             icon: Icon(
-              Icons.keyboard_arrow_down,
-              color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+              Icons.chevron_left_rounded,
+              size: 18,
+              color: isDark
+                  ? AppColors.darkTextSecondary
+                  : AppColors.lightTextSecondary,
             ),
-            dropdownColor: isDark ? AppColors.darkCard : AppColors.lightCard,
-            style: AppTextStyles.body(
-              color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-            ),
-            items: List.generate(6, (i) {
-              final d = DateTime(DateTime.now().year, DateTime.now().month - i);
-              final label = _monthLabel(d.month, d.year);
-              return DropdownMenuItem(value: label, child: Text(label));
-            }),
-            onChanged: (val) {
-              if (val != null) repo.setSelectedMonth(val);
-            },
+            onPressed: ctrl.previousMonth,
           ),
+          Flexible(
+            child: DropdownButtonHideUnderline(
+              child: DropdownButton<String>(
+                value: activeKey,
+                isExpanded: isMobile,
+                icon: Icon(
+                  Icons.keyboard_arrow_down,
+                  size: 18,
+                  color: isDark
+                      ? AppColors.darkTextSecondary
+                      : AppColors.lightTextSecondary,
+                ),
+                dropdownColor:
+                    isDark ? AppColors.darkCard : AppColors.lightCard,
+                style: AppTextStyles.bodySmall(
+                  color: isDark
+                      ? AppColors.darkTextPrimary
+                      : AppColors.lightTextPrimary,
+                  weight: FontWeight.w600,
+                ),
+                items: months.map((m) {
+                  final key = DateFormat('yyyy-MM').format(m);
+                  final label = DateFormat('MMMM yyyy').format(m);
+                  return DropdownMenuItem<String>(
+                    value: key,
+                    child: Text(label, overflow: TextOverflow.ellipsis),
+                  );
+                }).toList(),
+                onChanged: (key) {
+                  if (key == null) return;
+                  final picked = months.firstWhere(
+                    (m) => DateFormat('yyyy-MM').format(m) == key,
+                  );
+                  ctrl.selectMonth(picked);
+                },
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: 'Next Month',
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 28, minHeight: 32),
+            icon: Icon(
+              Icons.chevron_right_rounded,
+              size: 18,
+              color: isDark
+                  ? AppColors.darkTextSecondary
+                  : AppColors.lightTextSecondary,
+            ),
+            onPressed: ctrl.nextMonth,
+          ),
+        ],
+      ),
+    );
+
+    final dayFilterBtn = Container(
+      height: 40,
+      decoration: BoxDecoration(
+        color: activeDay != null
+            ? AppColors.primary.withValues(alpha: 0.14)
+            : (isDark ? AppColors.darkCard : AppColors.lightCard),
+        borderRadius: AppDimensions.roundedMedium,
+        border: Border.all(
+          color: activeDay != null
+              ? AppColors.primary
+              : (isDark ? AppColors.darkBorder : AppColors.lightBorder),
+          width: 1,
         ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          InkWell(
+            onTap: () => _pickDailyDate(context),
+            borderRadius: AppDimensions.roundedMedium,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.today_rounded,
+                    size: 16,
+                    color: activeDay != null
+                        ? AppColors.primary
+                        : (isDark
+                            ? AppColors.darkTextSecondary
+                            : AppColors.lightTextSecondary),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    activeDay ?? 'Date',
+                    style: AppTextStyles.bodySmall(
+                      color: activeDay != null
+                          ? AppColors.primary
+                          : (isDark
+                              ? AppColors.darkTextPrimary
+                              : AppColors.lightTextPrimary),
+                      weight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (activeDay != null)
+            IconButton(
+              tooltip: 'Clear date filter',
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 26, minHeight: 32),
+              icon: const Icon(
+                Icons.close_rounded,
+                size: 15,
+                color: AppColors.primary,
+              ),
+              onPressed: () => ctrl.setDailyDateFilter(null),
+            ),
+        ],
       ),
     );
 
     if (isMobile) {
       return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           searchField,
-          const SizedBox(height: 10),
-          monthDropdown,
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(child: monthSelector),
+              const SizedBox(width: 8),
+              dayFilterBtn,
+            ],
+          ),
         ],
       );
     }
@@ -157,8 +311,10 @@ class _EodReportsScreenState extends State<EodReportsScreen> {
     return Row(
       children: [
         Expanded(child: searchField),
-        const SizedBox(width: 14),
-        monthDropdown,
+        const SizedBox(width: 12),
+        monthSelector,
+        const SizedBox(width: 12),
+        dayFilterBtn,
       ],
     );
   }
@@ -179,9 +335,8 @@ class _EodReportsScreenState extends State<EodReportsScreen> {
       ),
       child: Column(
         children: [
-          // Table Header
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
             child: Row(
               children: [
                 Expanded(
@@ -189,7 +344,9 @@ class _EodReportsScreenState extends State<EodReportsScreen> {
                   child: Text(
                     'EMPLOYEE',
                     style: AppTextStyles.caption(
-                      color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                      color: isDark
+                          ? AppColors.darkTextMuted
+                          : AppColors.lightTextMuted,
                       uppercase: true,
                       weight: FontWeight.w600,
                     ),
@@ -200,7 +357,9 @@ class _EodReportsScreenState extends State<EodReportsScreen> {
                   child: Text(
                     'DATE',
                     style: AppTextStyles.caption(
-                      color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                      color: isDark
+                          ? AppColors.darkTextMuted
+                          : AppColors.lightTextMuted,
                       uppercase: true,
                       weight: FontWeight.w600,
                     ),
@@ -211,7 +370,9 @@ class _EodReportsScreenState extends State<EodReportsScreen> {
                   child: Text(
                     'DESCRIPTION / TASKS',
                     style: AppTextStyles.caption(
-                      color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                      color: isDark
+                          ? AppColors.darkTextMuted
+                          : AppColors.lightTextMuted,
                       uppercase: true,
                       weight: FontWeight.w600,
                     ),
@@ -222,7 +383,9 @@ class _EodReportsScreenState extends State<EodReportsScreen> {
                   child: Text(
                     'STATUS',
                     style: AppTextStyles.caption(
-                      color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                      color: isDark
+                          ? AppColors.darkTextMuted
+                          : AppColors.lightTextMuted,
                       uppercase: true,
                       weight: FontWeight.w600,
                     ),
@@ -231,14 +394,20 @@ class _EodReportsScreenState extends State<EodReportsScreen> {
               ],
             ),
           ),
-
           const Divider(height: 1),
-
-          // Table Rows
-          ...reports.map((report) => _EodTableRow(
+          ListView.builder(
+            shrinkWrap: true,
+            padding: EdgeInsets.zero,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: reports.length,
+            itemBuilder: (context, index) {
+              final report = reports[index];
+              return _EodTableRow(
                 report: report,
-                onTap: () => _openDetailDialog(report),
-              )),
+                onTap: () => _openDetailDialog(context, report),
+              );
+            },
+          ),
         ],
       ),
     );
@@ -253,9 +422,9 @@ class _EodReportsScreenState extends State<EodReportsScreen> {
     final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
 
     return GestureDetector(
-      onTap: () => _openDetailDialog(report),
+      onTap: () => _openDetailDialog(context, report),
       child: Container(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
           color: cardBg,
           borderRadius: AppDimensions.roundedMedium,
@@ -267,7 +436,11 @@ class _EodReportsScreenState extends State<EodReportsScreen> {
             Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                EmployeeAvatar(initials: report.initials, size: 36),
+                EmployeeAvatar(
+                  initials: report.initials,
+                  photoUrl: report.photoUrl,
+                  size: 36,
+                ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Column(
@@ -276,7 +449,9 @@ class _EodReportsScreenState extends State<EodReportsScreen> {
                       Text(
                         report.employeeName,
                         style: AppTextStyles.bodyMedium(
-                          color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                          color: isDark
+                              ? AppColors.darkTextPrimary
+                              : AppColors.lightTextPrimary,
                           weight: FontWeight.w700,
                         ),
                         maxLines: 1,
@@ -286,7 +461,9 @@ class _EodReportsScreenState extends State<EodReportsScreen> {
                       Text(
                         '${report.employeeId} · ${report.date}',
                         style: AppTextStyles.caption(
-                          color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                          color: isDark
+                              ? AppColors.darkTextMuted
+                              : AppColors.lightTextMuted,
                         ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -294,21 +471,78 @@ class _EodReportsScreenState extends State<EodReportsScreen> {
                     ],
                   ),
                 ),
-                const SizedBox(width: 10),
-                StatusBadge.fromStatus(report.status),
+                const SizedBox(width: 8),
+                if (report.isReviewed)
+                  const StatusBadge(
+                    label: 'Reviewed',
+                    color: AppColors.info,
+                    style: BadgeStyle.pill,
+                  )
+                else
+                  StatusBadge.fromStatus(report.status),
               ],
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             Text(
               report.description,
               style: AppTextStyles.bodySmall(
-                color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                color: isDark
+                    ? AppColors.darkTextSecondary
+                    : AppColors.lightTextSecondary,
               ),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _ErrorBanner extends StatelessWidget {
+  final String message;
+  final VoidCallback onRetry;
+
+  const _ErrorBanner({
+    required this.message,
+    required this.onRetry,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppColors.error.withValues(alpha: 0.12),
+        borderRadius: AppDimensions.roundedMedium,
+        border: Border.all(color: AppColors.error.withValues(alpha: 0.4)),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.error_outline_rounded, color: AppColors.error, size: 18),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              message,
+              style: AppTextStyles.bodySmall(
+                color: AppColors.error,
+                weight: FontWeight.w600,
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: onRetry,
+            child: const Text(
+              'Retry',
+              style: TextStyle(
+                color: AppColors.primary,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -340,10 +574,10 @@ class _EodTableRowState extends State<_EodTableRow> {
         onTap: widget.onTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 150),
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
           decoration: BoxDecoration(
             color: _isHovered
-                ? (isDark ? const Color(0xFF141D30) : const Color(0xFFF1F5F9))
+                ? (isDark ? AppColors.darkBackground : const Color(0xFFF1F5F9))
                 : Colors.transparent,
             border: Border(
               bottom: BorderSide(
@@ -354,12 +588,15 @@ class _EodTableRowState extends State<_EodTableRow> {
           ),
           child: Row(
             children: [
-              // Employee
               Expanded(
                 flex: 4,
                 child: Row(
                   children: [
-                    EmployeeAvatar(initials: report.initials, size: 36),
+                    EmployeeAvatar(
+                      initials: report.initials,
+                      photoUrl: report.photoUrl,
+                      size: 36,
+                    ),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Column(
@@ -369,7 +606,9 @@ class _EodTableRowState extends State<_EodTableRow> {
                           Text(
                             report.employeeName,
                             style: AppTextStyles.bodyMedium(
-                              color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                              color: isDark
+                                  ? AppColors.darkTextPrimary
+                                  : AppColors.lightTextPrimary,
                               weight: FontWeight.w600,
                             ),
                             maxLines: 1,
@@ -378,7 +617,9 @@ class _EodTableRowState extends State<_EodTableRow> {
                           Text(
                             report.employeeId,
                             style: AppTextStyles.caption(
-                              color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                              color: isDark
+                                  ? AppColors.darkTextMuted
+                                  : AppColors.lightTextMuted,
                             ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -389,21 +630,19 @@ class _EodTableRowState extends State<_EodTableRow> {
                   ],
                 ),
               ),
-
-              // Date
               Expanded(
                 flex: 2,
                 child: Text(
                   report.date,
                   style: AppTextStyles.bodySmall(
-                    color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                    color: isDark
+                        ? AppColors.darkTextSecondary
+                        : AppColors.lightTextSecondary,
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
-
-              // Description
               Expanded(
                 flex: 6,
                 child: Padding(
@@ -411,20 +650,26 @@ class _EodTableRowState extends State<_EodTableRow> {
                   child: Text(
                     report.description,
                     style: AppTextStyles.body(
-                      color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                      color: isDark
+                          ? AppColors.darkTextPrimary
+                          : AppColors.lightTextPrimary,
                     ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
               ),
-
-              // Status
               Expanded(
                 flex: 2,
                 child: Align(
                   alignment: Alignment.centerLeft,
-                  child: StatusBadge.fromStatus(report.status),
+                  child: report.isReviewed
+                      ? const StatusBadge(
+                          label: 'Reviewed',
+                          color: AppColors.info,
+                          style: BadgeStyle.pill,
+                        )
+                      : StatusBadge.fromStatus(report.status),
                 ),
               ),
             ],

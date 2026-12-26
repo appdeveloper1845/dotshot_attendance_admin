@@ -1,10 +1,9 @@
-import 'dart:io';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../../app/theme/app_colors.dart';
 import '../../app/theme/app_dimensions.dart';
 import '../../app/theme/app_text_styles.dart';
 import '../../models/user_model.dart';
+import '../common/employee_avatar.dart';
 
 class DesktopSidebar extends StatelessWidget {
   final int selectedIndex;
@@ -153,6 +152,14 @@ class DesktopSidebar extends StatelessWidget {
                   onTap: () => onItemSelected(5),
                 ),
                 _SidebarItem(
+                  icon: Icons.chat_bubble_outline_rounded,
+                  activeIcon: Icons.chat_bubble_rounded,
+                  label: 'Messages',
+                  badgeCount: chatBadgeCount,
+                  isSelected: selectedIndex == 6,
+                  onTap: () => onItemSelected(6),
+                ),
+                _SidebarItem(
                   icon: Icons.notifications_none_outlined,
                   activeIcon: Icons.notifications,
                   label: 'Notifications',
@@ -211,7 +218,12 @@ class DesktopSidebar extends StatelessWidget {
                   ),
                   child: Row(
                     children: [
-                      _buildAvatar(currentUser),
+                      EmployeeAvatar(
+                        initials: currentUser?.initials ?? 'AD',
+                        photoUrl: currentUser?.avatarPath,
+                        size: 34,
+                        borderRadius: AppDimensions.roundedSmall,
+                      ),
                       const SizedBox(width: 10),
                       Expanded(
                         child: Column(
@@ -253,43 +265,6 @@ class DesktopSidebar extends StatelessWidget {
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _buildAvatar(UserModel? user) {
-    if (user?.avatarPath != null && user!.avatarPath!.isNotEmpty && !kIsWeb) {
-      final file = File(user.avatarPath!);
-      if (file.existsSync()) {
-        return ClipRRect(
-          borderRadius: AppDimensions.roundedSmall,
-          child: Image.file(
-            file,
-            width: 34,
-            height: 34,
-            fit: BoxFit.cover,
-          ),
-        );
-      }
-    }
-
-    return Container(
-      width: 34,
-      height: 34,
-      decoration: BoxDecoration(
-        color: const Color(0xFF381F0A),
-        borderRadius: AppDimensions.roundedSmall,
-        border: Border.all(
-          color: AppColors.primary.withValues(alpha: 0.4),
-        ),
-      ),
-      alignment: Alignment.center,
-      child: Text(
-        user?.initials ?? 'AD',
-        style: AppTextStyles.caption(
-          color: AppColors.primary,
-          weight: FontWeight.w800,
-        ),
       ),
     );
   }

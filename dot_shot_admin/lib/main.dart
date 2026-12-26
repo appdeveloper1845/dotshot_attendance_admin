@@ -29,15 +29,9 @@ Future<void> main() async {
     options: DefaultFirebaseOptions.currentPlatform,
   );
 
-  // Register background handler before runApp() as required by Firebase Messaging.
-  // This must be a top-level function and registered early.
   FirebaseMessaging.onBackgroundMessage(
     firebaseMessagingBackgroundHandler,
   );
-
-  // NOTE: AdminNotificationService().init() is called later in
-  // DotShotAdminApp._initializeRepositories() after authentication,
-  // so FCM token writes have valid credentials for Firestore security rules.
 
   runApp(const DotShotAdminApp());
 }

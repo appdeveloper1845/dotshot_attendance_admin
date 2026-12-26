@@ -1,0 +1,50 @@
+// =============================================================================
+// STAGING FILE — DO NOT DEPLOY WITHOUT HUMAN REVIEW & EMULATOR VERIFICATION
+// Unified Firebase Storage Security Rules for:
+//   - dot_shot_admin (Admin Panel)
+//   - dot_shot_digital_attendance (Companion Employee App)
+//
+// IMPORTANT:
+//   - Chat attachment uploads (`chat_attachments/*`) remain INTENTIONALLY DENIED
+//     until Storage permissions, MIME/size rules, and retention policy receive
+//     explicit administrator approval.
+//   - Profile images strictly enforce owner-only path `profile_images/{uid}.jpg`,
+//     matching ProfileDataRepository.uploadProfileImage().
+// =============================================================================
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isValidProfileImage() {
+      return request.resource != null &&
+        request.resource.size > 0 &&
+        request.resource.size <= 5 * 1024 * 1024 &&
+        request.resource.contentType.matches('image/.*');
+    }
+
+    // Employee & admin profile avatars: readable by authenticated users,
+    // writable and deletable ONLY by the authenticated owner.
+    match /profile_images/{fileName} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated() &&
+        fileName == (request.auth.uid + '.jpg') &&
+        isValidProfileImage();
+      allow delete: if isAuthenticated() &&
+        fileName == (request.auth.uid + '.jpg');
+    }
+
+    // Chat attachments: explicitly denied until reviewed & approved by admin.
+    match /chat_attachments/{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    // Default deny everything else
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

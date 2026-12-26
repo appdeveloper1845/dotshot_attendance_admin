@@ -7,10 +7,10 @@ import '../../../core/constants/app_constants.dart';
 import '../../../core/responsive/screen_type.dart';
 import '../../../models/admin_leave.dart';
 import '../../../models/user_model.dart';
-import '../../../repositories/admin_leave_repository.dart';
+import '../controllers/attendance_controller.dart';
 
 class AdminLeaveDialog extends StatefulWidget {
-  final AdminLeaveRepository adminLeaveRepo;
+  final AttendanceController adminLeaveRepo;
   final AdminLeave? existingLeave;
   final List<DateTime>? initialDates;
   final UserModel? currentUser;
@@ -27,7 +27,7 @@ class AdminLeaveDialog extends StatefulWidget {
 
   static Future<void> show(
     BuildContext context, {
-    required AdminLeaveRepository adminLeaveRepo,
+    required AttendanceController adminLeaveRepo,
     AdminLeave? existingLeave,
     List<DateTime>? initialDates,
     UserModel? currentUser,

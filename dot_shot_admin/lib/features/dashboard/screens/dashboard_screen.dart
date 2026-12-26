@@ -1,29 +1,21 @@
 import 'package:flutter/material.dart';
+import 'package:get/get.dart' hide ScreenType;
 import '../../../app/theme/app_colors.dart';
 import '../../../app/theme/app_dimensions.dart';
 import '../../../app/theme/app_text_styles.dart';
 import '../../../core/responsive/screen_type.dart';
-import '../../../repositories/attendance_repository.dart';
-import '../../../repositories/employee_repository.dart';
-import '../../../repositories/eod_repository.dart';
-import '../../../repositories/leave_repository.dart';
-import '../../../repositories/notification_repository.dart';
-import '../../../repositories/task_repository.dart';
 import '../../../widgets/common/action_button.dart';
 import '../../../widgets/common/shimmer_loading.dart';
 import '../../../widgets/common/stat_card.dart';
+import '../controllers/dashboard_controller.dart';
 import '../widgets/attendance_chart.dart';
 import '../widgets/quick_action_card.dart';
 import '../widgets/recent_activity_card.dart';
 import '../widgets/team_attendance_table.dart';
 
+/// Pure GetX Dashboard screen. Contains ZERO legacy ChangeNotifier dependencies.
 class DashboardScreen extends StatelessWidget {
-  final EmployeeRepository employeeRepo;
-  final AttendanceRepository attendanceRepo;
-  final TaskRepository taskRepo;
-  final LeaveRepository? leaveRepo;
-  final EodRepository? eodRepo;
-  final NotificationRepository? notificationRepo;
+  final DashboardController? controller;
   final VoidCallback? onAddEmployee;
   final VoidCallback? onViewTasks;
   final VoidCallback? onViewLeaves;
@@ -32,12 +24,7 @@ class DashboardScreen extends StatelessWidget {
 
   const DashboardScreen({
     super.key,
-    required this.employeeRepo,
-    required this.attendanceRepo,
-    required this.taskRepo,
-    this.leaveRepo,
-    this.eodRepo,
-    this.notificationRepo,
+    this.controller,
     this.onAddEmployee,
     this.onViewTasks,
     this.onViewLeaves,
@@ -47,27 +34,25 @@ class DashboardScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final ctrl = controller ?? DashboardController.to;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final screenType = ResponsiveBreakpoints.getScreenType(context);
     final isMobile = screenType == ScreenType.mobile;
     final isTablet = screenType == ScreenType.tablet;
 
-    final listenables = <Listenable>[employeeRepo, attendanceRepo, taskRepo];
-    if (leaveRepo != null) listenables.add(leaveRepo!);
-    if (eodRepo != null) listenables.add(eodRepo!);
-    if (notificationRepo != null) listenables.add(notificationRepo!);
+    return Obx(() {
+      if (ctrl.isLoading.value && !ctrl.hasAnyData) {
+        return const DashboardSkeleton();
+      }
 
-    return ListenableBuilder(
-      listenable: Listenable.merge(listenables),
-      builder: (context, _) {
-        final isAnyLoading = employeeRepo.isLoading || attendanceRepo.isLoading;
-        final hasAnyData = employeeRepo.allEmployees.isNotEmpty || attendanceRepo.allRecords.isNotEmpty;
+      final errorMsg = ctrl.errorMessage.value;
 
-        if (isAnyLoading && !hasAnyData) {
-          return const DashboardSkeleton();
-        }
-
-        return SingleChildScrollView(
+      return RefreshIndicator(
+        color: AppColors.primary,
+        backgroundColor: isDark ? AppColors.darkCard : AppColors.lightCard,
+        onRefresh: ctrl.refreshDashboard,
+        child: SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
           padding: EdgeInsets.symmetric(
             horizontal: isMobile ? 16 : 28,
             vertical: isMobile ? 16 : 20,
@@ -75,17 +60,19 @@ class DashboardScreen extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Quick Actions Bar (Single Trigger Button on Mobile, Direct Cards on Tablet/Desktop)
+              if (errorMsg != null) ...[
+                _buildErrorBanner(ctrl, errorMsg, isDark),
+                const SizedBox(height: 12),
+              ],
+
               _buildQuickActionsSection(context, isDark, screenType),
 
               SizedBox(height: isMobile ? 16 : 18),
 
-              // Comprehensive Stat Cards Grid (8 Cards in 4-column Grid on Desktop)
-              _buildStatCards(context, isMobile, isTablet),
+              _buildStatCards(ctrl, isMobile, isTablet),
 
               SizedBox(height: isMobile ? 16 : 18),
 
-              // Attendance Overview (60%) & Recent Activity (40%) Side-by-Side on Desktop
               if (screenType == ScreenType.desktop)
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -94,9 +81,13 @@ class DashboardScreen extends StatelessWidget {
                       flex: 6,
                       child: AttendanceChart(
                         height: 462,
-                        attendanceRepo: attendanceRepo,
-                        employeeRepo: employeeRepo,
-                        leaveRepo: leaveRepo,
+                        data: ctrl.weekOverviewData.toList(),
+                        summary: Map<String, int>.from(ctrl.daySummary),
+                        totalEmployeesCount: ctrl.totalEmployeesCount.value,
+                        selectedMonth: ctrl.selectedMonth.value,
+                        onPreviousMonth: ctrl.previousMonth,
+                        onNextMonth: ctrl.nextMonth,
+                        isLoading: ctrl.isChartLoading.value,
                       ),
                     ),
                     const SizedBox(width: 16),
@@ -104,15 +95,17 @@ class DashboardScreen extends StatelessWidget {
                       flex: 4,
                       child: RecentActivityCard(
                         height: 462,
-                        attendanceRecords: attendanceRepo.allActivityRecords,
-                        leaveRequests: leaveRepo?.requests,
-                        tasks: taskRepo.tasks,
-                        eodReports: eodRepo?.reports,
-                        employees: employeeRepo.allEmployees,
-                        notifications: notificationRepo?.validNotifications,
-                        notificationRepo: notificationRepo,
-                        employeePhotoMap: employeeRepo.employeePhotoMap,
-                        employeeNameMap: employeeRepo.employeeNameMap,
+                        attendanceRecords: ctrl.todayRecords.toList(),
+                        leaveRequests: ctrl.leaveRequests.toList(),
+                        tasks: ctrl.tasks.toList(),
+                        eodReports: ctrl.eodReports.toList(),
+                        employees: ctrl.employees.toList(),
+                        notifications: ctrl.validNotifications,
+                        onMarkNotificationRead: ctrl.markNotificationRead,
+                        employeePhotoMap:
+                            Map<String, String>.from(ctrl.employeePhotoMap),
+                        employeeNameMap:
+                            Map<String, String>.from(ctrl.employeeNameMap),
                         onNavigateToSection: onNavigateToSection,
                       ),
                     ),
@@ -120,44 +113,89 @@ class DashboardScreen extends StatelessWidget {
                 )
               else ...[
                 AttendanceChart(
-                  attendanceRepo: attendanceRepo,
-                  employeeRepo: employeeRepo,
-                  leaveRepo: leaveRepo,
+                  data: ctrl.weekOverviewData.toList(),
+                  summary: Map<String, int>.from(ctrl.daySummary),
+                  totalEmployeesCount: ctrl.totalEmployeesCount.value,
+                  selectedMonth: ctrl.selectedMonth.value,
+                  onPreviousMonth: ctrl.previousMonth,
+                  onNextMonth: ctrl.nextMonth,
+                  isLoading: ctrl.isChartLoading.value,
                 ),
                 SizedBox(height: isMobile ? 14 : 16),
                 RecentActivityCard(
-                  attendanceRecords: attendanceRepo.allActivityRecords,
-                  leaveRequests: leaveRepo?.requests,
-                  tasks: taskRepo.tasks,
-                  eodReports: eodRepo?.reports,
-                  employees: employeeRepo.allEmployees,
-                  notifications: notificationRepo?.validNotifications,
-                  notificationRepo: notificationRepo,
-                  employeePhotoMap: employeeRepo.employeePhotoMap,
-                  employeeNameMap: employeeRepo.employeeNameMap,
+                  attendanceRecords: ctrl.todayRecords.toList(),
+                  leaveRequests: ctrl.leaveRequests.toList(),
+                  tasks: ctrl.tasks.toList(),
+                  eodReports: ctrl.eodReports.toList(),
+                  employees: ctrl.employees.toList(),
+                  notifications: ctrl.validNotifications,
+                  onMarkNotificationRead: ctrl.markNotificationRead,
+                  employeePhotoMap:
+                      Map<String, String>.from(ctrl.employeePhotoMap),
+                  employeeNameMap:
+                      Map<String, String>.from(ctrl.employeeNameMap),
                   onNavigateToSection: onNavigateToSection,
                 ),
               ],
 
               SizedBox(height: isMobile ? 16 : 18),
 
-              // Team Attendance — Today Table Directly Below Overview
-              TeamAttendanceTable(records: attendanceRepo.todayRecords),
+              TeamAttendanceTable(records: ctrl.todayRecords.toList()),
             ],
           ),
-        );
-      },
+        ),
+      );
+    });
+  }
+
+  Widget _buildErrorBanner(
+    DashboardController ctrl,
+    String errorMsg,
+    bool isDark,
+  ) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppColors.errorTint,
+        borderRadius: AppDimensions.roundedMedium,
+        border: Border.all(color: AppColors.error.withValues(alpha: 0.4)),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.wifi_off_rounded, size: 18, color: AppColors.error),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              errorMsg,
+              style: AppTextStyles.bodySmall(
+                color: isDark
+                    ? AppColors.darkTextPrimary
+                    : AppColors.lightTextPrimary,
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: ctrl.refreshDashboard,
+            child: Text(
+              'Retry',
+              style: AppTextStyles.caption(
+                color: AppColors.primary,
+                weight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
-  /// Quick Actions Section (Responsive: Mobile shows compact bar with modal, Tablet/Desktop shows direct action cards)
   Widget _buildQuickActionsSection(
     BuildContext context,
     bool isDark,
     ScreenType screenType,
   ) {
     if (screenType == ScreenType.mobile) {
-      return _buildQuickActionsBar(context, isDark, true);
+      return _buildQuickActionsBar(context, isDark);
     }
 
     final isTablet = screenType == ScreenType.tablet;
@@ -190,7 +228,6 @@ class DashboardScreen extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // Section Header
         Row(
           children: [
             const Icon(Icons.bolt, size: 20, color: AppColors.primary),
@@ -207,7 +244,6 @@ class DashboardScreen extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 12),
-        // Cards Layout: Evenly spaced across Desktop and Tablet
         IntrinsicHeight(
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -221,8 +257,7 @@ class DashboardScreen extends StatelessWidget {
                     onTap: actions[i].onTap,
                   ),
                 ),
-                if (i < actions.length - 1)
-                  SizedBox(width: isTablet ? 12 : 14),
+                if (i < actions.length - 1) SizedBox(width: isTablet ? 12 : 14),
               ],
             ],
           ),
@@ -231,14 +266,9 @@ class DashboardScreen extends StatelessWidget {
     );
   }
 
-  /// Quick Actions Header with single button triggering a Bottom Sheet
-  Widget _buildQuickActionsBar(
-      BuildContext context,
-      bool isDark,
-      bool isMobile,
-      ) {
+  Widget _buildQuickActionsBar(BuildContext context, bool isDark) {
     return Container(
-      padding: EdgeInsets.symmetric(horizontal: 16, vertical: isMobile ? 10 : 12),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       decoration: BoxDecoration(
         color: isDark ? AppColors.darkCard : AppColors.lightCard,
         borderRadius: AppDimensions.roundedMedium,
@@ -283,7 +313,6 @@ class DashboardScreen extends StatelessWidget {
     );
   }
 
-  /// Bottom Sheet containing all quick actions
   void _showQuickActionsBottomSheet(BuildContext context, bool isDark) {
     showModalBottomSheet(
       context: context,
@@ -300,72 +329,62 @@ class DashboardScreen extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-              // Drag handle bar
-              Center(
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  margin: const EdgeInsets.only(bottom: 16),
-                  decoration: BoxDecoration(
-                    color: isDark
-                        ? AppColors.darkBorder
-                        : AppColors.lightBorder,
-                    borderRadius: BorderRadius.circular(2),
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 16),
+                    decoration: BoxDecoration(
+                      color: isDark
+                          ? AppColors.darkBorder
+                          : AppColors.lightBorder,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
                   ),
                 ),
-              ),
-              
-              const SizedBox(height: 16),
-
-              if (onAddEmployee != null)
-                _buildActionTile(
-                  context: ctx,
-                  isDark: isDark,
-                  icon: Icons.person_add_alt_1_outlined,
-                  title: 'Add Employee',
-                  subtitle: 'Register a new team member',
-                  onTap: ()  {
-                    Navigator.pop(ctx);
-                    onAddEmployee?.call();
-                  },
-                ),
-
-              if (onViewTasks != null)
-                _buildActionTile(
-                  context: ctx,
-                  isDark: isDark,
-                  icon: Icons.add_task_outlined,
-                  title: 'Manage Tasks',
-                  subtitle: 'Assign and track daily tasks',
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    onViewTasks?.call();
-                  },
-                ),
-
-              if (onViewLeaves != null)
-                _buildActionTile(
-                  context: ctx,
-                  isDark: isDark,
-                  icon: Icons.approval_outlined,
-                  title: 'Review Leaves',
-                  subtitle: 'Approve or reject leave requests',
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    onViewLeaves?.call();
-                  },
-                ),
-            ],
+                const SizedBox(height: 16),
+                if (onAddEmployee != null)
+                  _buildActionTile(
+                    isDark: isDark,
+                    icon: Icons.person_add_alt_1_outlined,
+                    title: 'Add Employee',
+                    subtitle: 'Register a new team member',
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      onAddEmployee?.call();
+                    },
+                  ),
+                if (onViewTasks != null)
+                  _buildActionTile(
+                    isDark: isDark,
+                    icon: Icons.add_task_outlined,
+                    title: 'Manage Tasks',
+                    subtitle: 'Assign and track daily tasks',
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      onViewTasks?.call();
+                    },
+                  ),
+                if (onViewLeaves != null)
+                  _buildActionTile(
+                    isDark: isDark,
+                    icon: Icons.approval_outlined,
+                    title: 'Review Leaves',
+                    subtitle: 'Approve or reject leave requests',
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      onViewLeaves?.call();
+                    },
+                  ),
+              ],
+            ),
           ),
-        ),
-      );
-    },
-  );
-}
+        );
+      },
+    );
+  }
 
-  /// Individual action item tile inside bottom sheet
   Widget _buildActionTile({
-    required BuildContext context,
     required bool isDark,
     required IconData icon,
     required String title,
@@ -417,33 +436,41 @@ class DashboardScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildStatCards(BuildContext context, bool isMobile, bool isTablet) {
-    final summary = attendanceRepo.daySummary;
-    final totalEmp = employeeRepo.totalEmployeesCount;
+  Widget _buildStatCards(
+    DashboardController ctrl,
+    bool isMobile,
+    bool isTablet,
+  ) {
+    final summary = ctrl.daySummary;
+    final totalEmp = ctrl.totalEmployeesCount.value;
     final presentCount = summary['Present'] ?? 0;
     final workingCount = summary['Working'] ?? 0;
     final onBreakCount = summary['On Break'] ?? 0;
     final halfDayCount = summary['Half Day'] ?? 0;
     final leaveCount = summary['Leave'] ?? 0;
-    final absentCount =
-        summary['Absent'] ??
-            (totalEmp > presentCount + leaveCount
-                ? totalEmp - presentCount - leaveCount
-                : 0);
-    final pendingLeaves = leaveRepo?.pendingCount ?? 0;
-    final pendingTasks = taskRepo.totalPendingTasks;
-
+    final companyLeaveCount = summary['CompanyLeave'] ?? 0;
+    final absentCount = summary['Absent'] ??
+        (totalEmp > presentCount + leaveCount
+            ? totalEmp - presentCount - leaveCount
+            : 0);
+    final pendingLeaves = ctrl.pendingLeavesCount.value;
+    final pendingTasks = ctrl.pendingTasksCount.value;
     final rate = totalEmp > 0
         ? ((presentCount / totalEmp) * 100).toStringAsFixed(1)
         : '0';
+
+    final leaveSubtext = companyLeaveCount > 0
+        ? '$pendingLeaves pending • $companyLeaveCount holiday'
+        : '$pendingLeaves pending review';
 
     final cards = [
       StatCard(
         title: 'Total Employees',
         value: '$totalEmp',
-        subtext: '${employeeRepo.activeEmployeesCount} active on roster',
+        subtext: '${ctrl.activeEmployeesCount.value} active on roster',
         subtextColor: AppColors.success,
         icon: Icons.people_outline,
+        onTap: () => onNavigateToSection?.call(1),
       ),
       StatCard(
         title: 'Present Today',
@@ -451,6 +478,7 @@ class DashboardScreen extends StatelessWidget {
         subtext: '$rate% attendance rate',
         subtextColor: AppColors.success,
         icon: Icons.check_circle_outline,
+        onTap: () => onNavigateToSection?.call(2),
       ),
       StatCard(
         title: 'Working',
@@ -458,6 +486,7 @@ class DashboardScreen extends StatelessWidget {
         subtext: 'Currently on shift',
         subtextColor: AppColors.info,
         icon: Icons.laptop_chromebook,
+        onTap: () => onNavigateToSection?.call(2),
       ),
       StatCard(
         title: 'On Break',
@@ -465,6 +494,7 @@ class DashboardScreen extends StatelessWidget {
         subtext: 'Max allowed 45m',
         subtextColor: AppColors.warning,
         icon: Icons.coffee_outlined,
+        onTap: () => onNavigateToSection?.call(2),
       ),
       StatCard(
         title: 'Half Day',
@@ -472,15 +502,17 @@ class DashboardScreen extends StatelessWidget {
         subtext: 'Punch after 10:45 AM',
         subtextColor: AppColors.halfDay,
         icon: Icons.timelapse_outlined,
+        onTap: () => onNavigateToSection?.call(2),
       ),
       StatCard(
         title: 'Leave',
         value: '$leaveCount',
-        subtext: '$pendingLeaves pending review',
+        subtext: leaveSubtext,
         subtextColor: pendingLeaves > 0
             ? AppColors.warning
             : AppColors.darkTextMuted,
         icon: Icons.calendar_today_outlined,
+        onTap: () => onNavigateToSection?.call(3),
       ),
       StatCard(
         title: 'Absent',
@@ -488,13 +520,15 @@ class DashboardScreen extends StatelessWidget {
         subtext: 'Unlogged staff',
         subtextColor: absentCount > 0 ? AppColors.error : AppColors.success,
         icon: Icons.person_off_outlined,
+        onTap: () => onNavigateToSection?.call(2),
       ),
       StatCard(
         title: 'Pending Tasks',
         value: '$pendingTasks',
-        subtext: '${taskRepo.dueTodayCount} due today',
+        subtext: '${ctrl.dueTodayTasksCount.value} due today',
         subtextColor: AppColors.warning,
         icon: Icons.assignment_outlined,
+        onTap: () => onNavigateToSection?.call(4),
       ),
     ];
 
@@ -527,12 +561,12 @@ class DashboardScreen extends StatelessWidget {
                 .take(4)
                 .map(
                   (card) => Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: card,
-                ),
-              ),
-            )
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: card,
+                    ),
+                  ),
+                )
                 .toList(),
           ),
           const SizedBox(height: 10),
@@ -542,18 +576,17 @@ class DashboardScreen extends StatelessWidget {
                 .take(4)
                 .map(
                   (card) => Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: card,
-                ),
-              ),
-            )
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: card,
+                    ),
+                  ),
+                )
                 .toList(),
           ),
         ],
       );
     } else {
-      // Desktop: 4-Column Grid with equal heights, widths, and aligned 14px spacing
       return Column(
         children: [
           IntrinsicHeight(

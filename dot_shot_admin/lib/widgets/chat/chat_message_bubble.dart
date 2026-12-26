@@ -78,18 +78,20 @@ class _ChatMessageBubbleState extends State<ChatMessageBubble>
           position: _slideAnimation,
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
-            child: Row(
-              mainAxisAlignment: isFromAdmin
-                  ? MainAxisAlignment.end
-                  : MainAxisAlignment.start,
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxWidth: MediaQuery.sizeOf(context).width > 700
-                        ? 520
-                        : MediaQuery.sizeOf(context).width * 0.78,
-                  ),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final available = constraints.maxWidth.isFinite
+                    ? constraints.maxWidth
+                    : MediaQuery.sizeOf(context).width;
+                final maxBubbleWidth = (available * 0.78).clamp(120.0, 520.0);
+                return Row(
+                  mainAxisAlignment: isFromAdmin
+                      ? MainAxisAlignment.end
+                      : MainAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: maxBubbleWidth),
                   child: Container(
                     decoration: BoxDecoration(
                       gradient: isFromAdmin
@@ -259,6 +261,8 @@ class _ChatMessageBubbleState extends State<ChatMessageBubble>
                   ),
                 ),
               ],
+            );
+              },
             ),
           ),
         ),

@@ -1,10 +1,9 @@
-import 'dart:io';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../../app/theme/app_colors.dart';
 import '../../app/theme/app_dimensions.dart';
 import '../../app/theme/app_text_styles.dart';
 import '../../models/user_model.dart';
+import '../common/employee_avatar.dart';
 
 class TabletSidebar extends StatelessWidget {
   final int selectedIndex;
@@ -168,37 +167,17 @@ class TabletSidebar extends StatelessWidget {
                     ),
                   ),
                   alignment: Alignment.center,
-                  child: _buildAvatar(currentUser),
+                  child: EmployeeAvatar(
+                    initials: currentUser?.initials ?? 'AD',
+                    photoUrl: currentUser?.avatarPath,
+                    size: 34,
+                    borderRadius: BorderRadius.circular(AppDimensions.radiusSmall - 2),
+                  ),
                 ),
               ),
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _buildAvatar(UserModel? user) {
-    if (user?.avatarPath != null && user!.avatarPath!.isNotEmpty && !kIsWeb) {
-      final file = File(user.avatarPath!);
-      if (file.existsSync()) {
-        return ClipRRect(
-          borderRadius: BorderRadius.circular(AppDimensions.radiusSmall - 2),
-          child: Image.file(
-            file,
-            width: 36,
-            height: 36,
-            fit: BoxFit.cover,
-          ),
-        );
-      }
-    }
-
-    return Text(
-      user?.initials ?? 'AD',
-      style: AppTextStyles.caption(
-        color: AppColors.primary,
-        weight: FontWeight.w800,
       ),
     );
   }

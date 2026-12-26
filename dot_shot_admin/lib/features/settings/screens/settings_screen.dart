@@ -1,15 +1,23 @@
 import 'package:flutter/material.dart';
+import 'package:get/get.dart' hide ScreenType;
+import 'package:intl/intl.dart';
 import '../../../app/theme/app_colors.dart';
 import '../../../app/theme/app_text_styles.dart';
-import '../../../app/theme/theme_provider.dart';
+import '../../../app/theme/theme_controller.dart';
+import '../../../core/constants/app_constants.dart';
 import '../../../core/responsive/screen_type.dart';
+import '../../../data/repositories/settings_data_repository.dart';
 import '../../../widgets/common/action_button.dart';
+import '../controllers/settings_controller.dart';
 
 class SettingsScreen extends StatefulWidget {
-  final ThemeProvider themeProvider;
+  final SettingsController? controller;
+  final ThemeController? themeProvider;
+
   const SettingsScreen({
     super.key,
-    required this.themeProvider,
+    this.controller,
+    this.themeProvider,
   });
 
   @override
@@ -17,74 +25,38 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  late final TextEditingController _companyNameController;
-  late final TextEditingController _adminEmailController;
-  late final TextEditingController _geofenceRadiusController;
-  late final TextEditingController _gracePeriodController;
+  final _formKey = GlobalKey<FormState>();
 
-  bool _isSaving = false;
+  SettingsController get _ctrl => widget.controller ?? SettingsController.to;
+  ThemeController get _theme => widget.themeProvider ?? _ctrl.themeController;
 
-  @override
-  void initState() {
-    super.initState();
-    _companyNameController = TextEditingController(
-      text: 'Dot Shot Digital',
-    );
-    _adminEmailController = TextEditingController(
-      text: 'admin@dotshot.com',
-    );
-    _geofenceRadiusController = TextEditingController(
-      text: '50',
-    );
-    _gracePeriodController = TextEditingController(
-      text: '15',
-    );
-  }
-
-  @override
-  void dispose() {
-    _companyNameController.dispose();
-    _adminEmailController.dispose();
-    _geofenceRadiusController.dispose();
-    _gracePeriodController.dispose();
-    super.dispose();
+  static String _formatTime(int hour, int minute) {
+    final dt = DateTime(2026, 1, 1, hour, minute);
+    return DateFormat('hh:mm a').format(dt);
   }
 
   Future<void> _saveSettings() async {
-    setState(() {
-      _isSaving = true;
-    });
-    await Future.delayed(
-      const Duration(milliseconds: 300),
-    );
-
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+    final res = await _ctrl.saveSettings();
     if (!mounted) return;
-    setState(() {
-      _isSaving = false;
-    });
-
-    ScaffoldMessenger.of(context).showSnackBar(
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
       SnackBar(
-        backgroundColor: AppColors.primary,
+        backgroundColor: res.ok ? AppColors.primary : AppColors.error,
         behavior: SnackBarBehavior.floating,
-        margin:  EdgeInsets.all(20),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(10),
-        ),
+        margin: const EdgeInsets.all(16),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
         content: Row(
           children: [
-            const Icon(
-              Icons.check_circle_outline,
+            Icon(
+              res.ok ? Icons.check_circle_outline : Icons.error_outline_rounded,
               color: Colors.white,
               size: 20,
             ),
             const SizedBox(width: 10),
             Expanded(
               child: Text(
-                'System settings and rules saved successfully.',
-                style: AppTextStyles.body(
-                  color: Colors.white,
-                ),
+                res.message,
+                style: AppTextStyles.body(color: Colors.white),
               ),
             ),
           ],
@@ -93,26 +65,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  void _resetToDefaults() {
-    setState(() {
-      _companyNameController.text = 'Dot Shot Digital';
-      _adminEmailController.text = 'admin@dotshot.com';
-      _geofenceRadiusController.text = '50';
-      _gracePeriodController.text = '15';
-    });
-
-    ScaffoldMessenger.of(context).showSnackBar(
+  void _revertChanges() {
+    _ctrl.revertFormToPersisted();
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
       SnackBar(
-        backgroundColor: widget.themeProvider.isDark ? AppColors.darkCard : AppColors.lightCard,
+        backgroundColor: _theme.isDark ? AppColors.darkCard : AppColors.lightCard,
         behavior: SnackBarBehavior.floating,
-        margin: const EdgeInsets.all(20),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(10),
-        ),
+        margin: const EdgeInsets.all(16),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
         content: Text(
-          'Settings reset to system defaults.',
+          'Reverted unsaved changes to persisted settings.',
           style: AppTextStyles.body(
-            color: widget.themeProvider.isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+            color: _theme.isDark
+                ? AppColors.darkTextPrimary
+                : AppColors.lightTextPrimary,
           ),
         ),
       ),
@@ -121,94 +87,118 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: widget.themeProvider,
-      builder: (context, _) {
-        final isDark = widget.themeProvider.isDark;
-        final screenType = ResponsiveBreakpoints.getScreenType(context);
-        final isMobile = screenType == ScreenType.mobile;
-        return SingleChildScrollView(
-          padding: EdgeInsets.symmetric(
-            horizontal: isMobile ? 16 : 30,
-            vertical: isMobile ? 16 : 18,
-          ),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(
-                maxWidth: 1530,
-              ),
+    return Obx(() {
+      final ctrl = _ctrl;
+      final isDark = _theme.isDark;
+      final screenType = ResponsiveBreakpoints.getScreenType(context);
+      final isMobile = screenType == ScreenType.mobile;
+      final isLoading = ctrl.isLoading.value;
+      final isSaving = ctrl.isSaving.value;
+      final error = ctrl.errorMessage.value;
+      final canEdit = ctrl.canEditSettings;
+
+      if (isLoading) {
+        return const Center(
+          child: CircularProgressIndicator(color: AppColors.primary),
+        );
+      }
+
+      return SingleChildScrollView(
+        padding: EdgeInsets.symmetric(
+          horizontal: isMobile ? 12 : 28,
+          vertical: isMobile ? 14 : 18,
+        ),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1240),
+            child: Form(
+              key: _formKey,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _buildPageHeader(isDark, isMobile),
-                  SizedBox(height: isMobile ? 20 : 0),
-
-                  // Appearance & UI Theme Card
+                  if (error != null) ...[
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppColors.error.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: AppColors.error.withValues(alpha: 0.4),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.error_outline_rounded,
+                            color: AppColors.error,
+                            size: 18,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              error,
+                              style: AppTextStyles.bodySmall(
+                                color: AppColors.error,
+                                weight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: ctrl.loadSettings,
+                            child: const Text(
+                              'Retry',
+                              style: TextStyle(
+                                color: AppColors.primary,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                  ],
                   _buildSectionCard(
                     isDark: isDark,
                     icon: Icons.palette_outlined,
                     title: 'Appearance & UI Theme',
-                    subtitle: 'Select your preferred visual style and interface theme.',
-                    child: _buildAppearanceContent(
-                      context,
-                      isDark,
-                      isMobile,
-                    ),
+                    subtitle: 'Saved locally on this device.',
+                    child: _buildAppearanceContent(isDark, isMobile),
                   ),
-
-                  SizedBox(height: isMobile ? 16 : 18),
-
-                  // Attendance Shift Rules & Geofence Card
+                  SizedBox(height: isMobile ? 14 : 18),
                   _buildSectionCard(
                     isDark: isDark,
                     icon: Icons.alarm_on_outlined,
-                    title: 'Attendance Shift Rules & Geofence',
-                    subtitle: 'Overview of office shift timings, arrival cutoffs, and standard working hours.',
-                    child: _buildAttendanceContent(
-                      context,
-                      isDark,
-                      isMobile,
-                    ),
+                    title: 'Attendance Shift Rules (Read-Only)',
+                    subtitle:
+                        'Active rules sourced from verified app configuration. Schema editing is disabled until company policy changes are approved.',
+                    child: _buildAttendanceContent(isDark),
                   ),
-
-                  SizedBox(height: isMobile ? 16 : 18),
-
-                  // Organization Information Card
+                  SizedBox(height: isMobile ? 14 : 18),
                   _buildSectionCard(
                     isDark: isDark,
                     icon: Icons.business_outlined,
                     title: 'Organization Information',
-                    subtitle: 'General company profile and super admin contact email.',
-                    child: _buildCompanyContent(
-                      context,
-                      isDark,
-                      isMobile,
-                    ),
+                    subtitle: canEdit
+                        ? 'Persisted to Firestore (settings/organization).'
+                        : 'Read-only: only administrators can modify organization settings.',
+                    child: _buildCompanyContent(isDark, isMobile, canEdit),
                   ),
-
-                  SizedBox(height: isMobile ? 18 : 20),
-
-                  // Bottom Action Bar
-                  _buildBottomActionBar(
-                    isDark,
-                    isMobile,
-                  ),
-
+                  SizedBox(height: isMobile ? 16 : 20),
+                  if (canEdit)
+                    _buildBottomActionBar(isDark, isMobile, isSaving),
                   const SizedBox(height: 20),
                 ],
               ),
             ),
           ),
-        );
-      },
-    );
-  }
-
-  Widget _buildPageHeader(
-    bool isDark,
-    bool isMobile,
-  ) {
-    return const SizedBox.shrink();
+        ),
+      );
+    });
   }
 
   Widget _buildSectionCard({
@@ -225,34 +215,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
       decoration: BoxDecoration(
         color: cardColor,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: borderColor,
-          width: 1,
-        ),
+        border: Border.all(color: borderColor, width: 1),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Section header
           Padding(
-            padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
             child: Row(
               children: [
                 Container(
-                  width: 42,
-                  height: 42,
+                  width: 40,
+                  height: 40,
                   decoration: BoxDecoration(
-                    color: isDark ? const Color(0xFF141D30) : const Color(0xFFF1F5F9),
+                    color: isDark
+                        ? AppColors.darkBackground
+                        : const Color(0xFFF1F5F9),
                     borderRadius: BorderRadius.circular(10),
-                    border: Border.all(
-                      color: borderColor,
-                    ),
+                    border: Border.all(color: borderColor),
                   ),
-                  child: Icon(
-                    icon,
-                    color: AppColors.primary,
-                    size: 20,
-                  ),
+                  child: Icon(icon, color: AppColors.primary, size: 20),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -262,17 +244,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       Text(
                         title,
                         style: AppTextStyles.h3(
-                          color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                        ).copyWith(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w600,
-                        ),
+                          color: isDark
+                              ? AppColors.darkTextPrimary
+                              : AppColors.lightTextPrimary,
+                        ).copyWith(fontSize: 16, fontWeight: FontWeight.w600),
                       ),
                       const SizedBox(height: 2),
                       Text(
                         subtitle,
                         style: AppTextStyles.caption(
-                          color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                          color: isDark
+                              ? AppColors.darkTextSecondary
+                              : AppColors.lightTextSecondary,
                         ),
                       ),
                     ],
@@ -281,161 +264,82 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ],
             ),
           ),
-          Divider(
-            height: 1,
-            color: borderColor,
-          ),
-          Padding(
-            padding: const EdgeInsets.all(18),
-            child: child,
-          ),
+          Divider(height: 1, color: borderColor),
+          Padding(padding: const EdgeInsets.all(16), child: child),
         ],
       ),
     );
   }
 
-  Widget _buildAppearanceContent(
-    BuildContext context,
-    bool isDark,
-    bool isMobile,
-  ) {
-    if (isMobile) {
-      return Column(
-        children: [
-          _ThemeOptionCard(
-            title: 'Dark Mode',
-            subtitle: 'Sleek dark palette with high-contrast text',
-            icon: Icons.dark_mode_rounded,
-            isSelected: isDark,
-            isDark: isDark,
-            onTap: () {
-              widget.themeProvider.setThemeMode(ThemeMode.dark);
-            },
-          ),
-          const SizedBox(height: 12),
-          _ThemeOptionCard(
-            title: 'Light Mode',
-            subtitle: 'Clean, bright, and crisp modern layout',
-            icon: Icons.light_mode_rounded,
-            isSelected: !isDark,
-            isDark: isDark,
-            onTap: () {
-              widget.themeProvider.setThemeMode(ThemeMode.light);
-            },
-          ),
-        ],
-      );
-    }
+  Widget _buildAppearanceContent(bool isDark, bool isMobile) {
+    final darkCard = _ThemeOptionCard(
+      title: 'Dark Mode',
+      subtitle: 'DotShot dark palette (#090A0F / #131620)',
+      icon: Icons.dark_mode_rounded,
+      isSelected: isDark,
+      isDark: isDark,
+      onTap: () => _ctrl.setThemeMode(ThemeMode.dark),
+    );
+    final lightCard = _ThemeOptionCard(
+      title: 'Light Mode',
+      subtitle: 'Clean bright modern layout',
+      icon: Icons.light_mode_rounded,
+      isSelected: !isDark,
+      isDark: isDark,
+      onTap: () => _ctrl.setThemeMode(ThemeMode.light),
+    );
 
+    if (isMobile) {
+      return Column(children: [darkCard, const SizedBox(height: 12), lightCard]);
+    }
     return Row(
       children: [
-        Expanded(
-          child: _ThemeOptionCard(
-            title: 'Dark Mode',
-            subtitle: 'Sleek dark palette with high-contrast text',
-            icon: Icons.dark_mode_rounded,
-            isSelected: isDark,
-            isDark: isDark,
-            onTap: () {
-              widget.themeProvider.setThemeMode(ThemeMode.dark);
-            },
-          ),
-        ),
-        const SizedBox(width: 14),
-        Expanded(
-          child: _ThemeOptionCard(
-            title: 'Light Mode',
-            subtitle: 'Clean, bright, and crisp modern layout',
-            icon: Icons.light_mode_rounded,
-            isSelected: !isDark,
-            isDark: isDark,
-            onTap: () {
-              widget.themeProvider.setThemeMode(ThemeMode.light);
-            },
-          ),
-        ),
+        Expanded(child: darkCard),
+        const SizedBox(width: 12),
+        Expanded(child: lightCard),
       ],
     );
   }
 
-  Widget _buildAttendanceContent(
-    BuildContext context,
-    bool isDark,
-    bool isMobile,
-  ) {
+  Widget _buildAttendanceContent(bool isDark) {
     final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final startStr = _formatTime(
+      AppConstants.officeStartHour,
+      AppConstants.officeStartMinute,
+    );
+    final lateStr = _formatTime(
+      AppConstants.lateCutoffHour,
+      AppConstants.lateCutoffMinute,
+    );
+    final endStr = _formatTime(
+      AppConstants.officeEndHour,
+      AppConstants.officeEndMinute,
+    );
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          'Standard Shift Guidelines',
-          style: AppTextStyles.bodyMedium(
-            color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-            weight: FontWeight.w700,
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+      decoration: BoxDecoration(
+        color: isDark ? AppColors.darkBackground : const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(11),
+        border: Border.all(color: borderColor),
+      ),
+      child: Column(
+        children: [
+          _buildRuleRow('Office Shift Start', startStr, isDark, isHighlight: true),
+          Divider(height: 1, color: borderColor),
+          _buildRuleRow('Late Arrival Cutoff', lateStr, isDark),
+          Divider(height: 1, color: borderColor),
+          _buildRuleRow('Office Shift End', endStr, isDark),
+          Divider(height: 1, color: borderColor),
+          _buildRuleRow(
+            'Full-Day / Half-Day Rule',
+            '≥ 300 min Full Day • ≥ 60 min Half Day',
+            isDark,
           ),
-        ),
-        const SizedBox(height: 10),
-        Container(
-          padding: const EdgeInsets.symmetric(
-            horizontal: 14,
-            vertical: 8,
-          ),
-          decoration: BoxDecoration(
-            color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
-            borderRadius: BorderRadius.circular(11),
-            border: Border.all(
-              color: borderColor,
-            ),
-          ),
-          child: Column(
-            children: [
-              _buildRuleRow(
-                'Office Shift Start',
-                '10:30 AM',
-                isDark,
-                isHighlight: true,
-              ),
-              _buildRuleDivider(borderColor),
-              _buildRuleRow(
-                'Full-Day Arrival Cutoff',
-                '10:45 AM (Arrival > 10:45 AM flags Half Day)',
-                isDark,
-              ),
-              _buildRuleDivider(borderColor),
-              _buildRuleRow(
-                'Office Shift End',
-                '07:00 PM (Departure < 07:00 PM flags Half Day)',
-                isDark,
-              ),
-              _buildRuleDivider(borderColor),
-              _buildRuleRow(
-                'Standard Working Time',
-                '8 hours (480 minutes)',
-                isDark,
-              ),
-              _buildRuleDivider(borderColor),
-              _buildRuleRow(
-                'Allowed Break Allowance',
-                '45 minutes / day',
-                isDark,
-              ),
-              _buildRuleDivider(borderColor),
-              _buildRuleRow(
-                'Overtime Calculation',
-                'Productive work logged strictly after 07:00 PM',
-                isDark,
-              ),
-              _buildRuleDivider(borderColor),
-              _buildRuleRow(
-                'Weekly Off',
-                'Sunday (Auto-flagged holiday)',
-                isDark,
-              ),
-            ],
-          ),
-        ),
-      ],
+          Divider(height: 1, color: borderColor),
+          _buildRuleRow('Weekly Off', 'Sunday (Auto-flagged)', isDark),
+        ],
+      ),
     );
   }
 
@@ -446,7 +350,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     bool isHighlight = false,
   }) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.symmetric(vertical: 9),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
@@ -455,7 +359,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
             child: Text(
               label,
               style: AppTextStyles.caption(
-                color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                color: isDark
+                    ? AppColors.darkTextSecondary
+                    : AppColors.lightTextSecondary,
               ),
             ),
           ),
@@ -468,7 +374,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
               style: AppTextStyles.caption(
                 color: isHighlight
                     ? AppColors.primary
-                    : (isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary),
+                    : (isDark
+                        ? AppColors.darkTextPrimary
+                        : AppColors.lightTextPrimary),
                 weight: FontWeight.w700,
               ),
             ),
@@ -478,59 +386,39 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  Widget _buildRuleDivider(Color color) {
-    return Divider(
-      height: 1,
-      thickness: 1,
-      color: color,
-    );
-  }
-
-  Widget _buildCompanyContent(
-    BuildContext context,
-    bool isDark,
-    bool isMobile,
-  ) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (isMobile) ...[
-          _buildOrgNameInput(isDark),
-          const SizedBox(height: 12),
-          _buildAdminEmailInput(isDark),
-        ] else ...[
-          Row(
-            children: [
-              Expanded(
-                child: _buildOrgNameInput(isDark),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: _buildAdminEmailInput(isDark),
-              ),
-            ],
-          ),
-        ],
-      ],
-    );
-  }
-
-  Widget _buildOrgNameInput(bool isDark) {
-    return Column(
+  Widget _buildCompanyContent(bool isDark, bool isMobile, bool canEdit) {
+    final nameField = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
           'Organization Name',
           style: AppTextStyles.caption(
-            color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+            color: isDark
+                ? AppColors.darkTextPrimary
+                : AppColors.lightTextPrimary,
             weight: FontWeight.w700,
           ),
         ),
         const SizedBox(height: 6),
         TextFormField(
-          controller: _companyNameController,
+          controller: _ctrl.companyNameController,
+          enabled: canEdit,
+          validator: (val) =>
+              SettingsDataRepository.validateOrganizationSettings(
+            companyName: val ?? '',
+            adminAlertEmail: _ctrl.adminEmailController.text.isEmpty
+                ? 'valid@example.com'
+                : _ctrl.adminEmailController.text,
+          )?.contains('Organization') == true
+                  ? SettingsDataRepository.validateOrganizationSettings(
+                      companyName: val ?? '',
+                      adminAlertEmail: 'valid@example.com',
+                    )
+                  : null,
           style: AppTextStyles.body(
-            color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+            color: isDark
+                ? AppColors.darkTextPrimary
+                : AppColors.lightTextPrimary,
           ),
           decoration: _inputDecoration(
             isDark: isDark,
@@ -540,97 +428,90 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       ],
     );
-  }
 
-  Widget _buildAdminEmailInput(bool isDark) {
-    return Column(
+    final emailField = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          'Super Admin Alert Email',
+          'Admin Alert Email',
           style: AppTextStyles.caption(
-            color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+            color: isDark
+                ? AppColors.darkTextPrimary
+                : AppColors.lightTextPrimary,
             weight: FontWeight.w700,
           ),
         ),
         const SizedBox(height: 6),
         TextFormField(
-          controller: _adminEmailController,
+          controller: _ctrl.adminEmailController,
+          enabled: canEdit,
           keyboardType: TextInputType.emailAddress,
+          validator: (val) =>
+              SettingsDataRepository.validateOrganizationSettings(
+            companyName: 'Dot Shot',
+            adminAlertEmail: val ?? '',
+          ),
           style: AppTextStyles.body(
-            color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+            color: isDark
+                ? AppColors.darkTextPrimary
+                : AppColors.lightTextPrimary,
           ),
           decoration: _inputDecoration(
             isDark: isDark,
-            hintText: 'admin@company.com',
+            hintText: 'alerts@company.com',
             prefixIcon: Icons.mail_outline,
           ),
         ),
+      ],
+    );
+
+    if (isMobile) {
+      return Column(children: [nameField, const SizedBox(height: 12), emailField]);
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(child: nameField),
+        const SizedBox(width: 12),
+        Expanded(child: emailField),
       ],
     );
   }
 
   InputDecoration _inputDecoration({
     required bool isDark,
-    String? hintText,
-    String? suffixText,
-    IconData? prefixIcon,
+    required String hintText,
+    required IconData prefixIcon,
   }) {
     final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-
     return InputDecoration(
       filled: true,
-      fillColor: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
+      fillColor: isDark ? AppColors.darkBackground : const Color(0xFFF8FAFC),
       hintText: hintText,
-      hintStyle: AppTextStyles.body(
+      prefixIcon: Icon(
+        prefixIcon,
+        size: 19,
         color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
       ),
-      suffixText: suffixText,
-      suffixStyle: AppTextStyles.caption(
-        color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
-      ),
-      prefixIcon: prefixIcon != null
-          ? Icon(
-              prefixIcon,
-              size: 20,
-              color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
-            )
-          : null,
-      contentPadding: const EdgeInsets.symmetric(
-        horizontal: 14,
-        vertical: 12,
-      ),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(10),
-        borderSide: BorderSide(
-          color: borderColor,
-        ),
+        borderSide: BorderSide(color: borderColor),
       ),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(10),
-        borderSide: BorderSide(
-          color: borderColor,
-        ),
+        borderSide: BorderSide(color: borderColor),
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(10),
-        borderSide: const BorderSide(
-          color: AppColors.primary,
-          width: 1.5,
-        ),
+        borderSide: const BorderSide(color: AppColors.primary, width: 1.5),
       ),
     );
   }
 
-  Widget _buildBottomActionBar(
-    bool isDark,
-    bool isMobile,
-  ) {
+  Widget _buildBottomActionBar(bool isDark, bool isMobile, bool isSaving) {
     return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: 18,
-        vertical: 14,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
         color: isDark ? AppColors.darkCard : AppColors.lightCard,
         borderRadius: BorderRadius.circular(14),
@@ -643,26 +524,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 ActionButton(
-                  icon: _isSaving
+                  icon: isSaving
                       ? Icons.hourglass_top_rounded
                       : Icons.check_circle_outline_rounded,
-                  text: _isSaving ? 'Saving...' : 'Save Settings',
+                  text: isSaving ? 'Saving...' : 'Save Settings',
                   variant: ButtonVariant.primary,
-                  onPressed: _isSaving ? null : _saveSettings,
+                  onPressed: isSaving ? null : _saveSettings,
                 ),
-                const SizedBox(height: 4),
                 TextButton.icon(
-                  onPressed: _resetToDefaults,
-                  icon: const Icon(
-                    Icons.restart_alt_rounded,
-                    size: 18,
-                  ),
-                  label: const Text(
-                    'Reset Defaults',
-                  ),
-                  style: TextButton.styleFrom(
-                    foregroundColor: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
-                  ),
+                  onPressed: isSaving ? null : _revertChanges,
+                  icon: const Icon(Icons.undo_rounded, size: 17),
+                  label: const Text('Revert Changes'),
                 ),
               ],
             )
@@ -670,25 +542,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 TextButton.icon(
-                  onPressed: _resetToDefaults,
-                  icon: const Icon(
-                    Icons.restart_alt_rounded,
-                    size: 18,
-                  ),
-                  label: const Text(
-                    'Reset Defaults',
-                  ),
-                  style: TextButton.styleFrom(
-                    foregroundColor: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
-                  ),
+                  onPressed: isSaving ? null : _revertChanges,
+                  icon: const Icon(Icons.undo_rounded, size: 17),
+                  label: const Text('Revert Changes'),
                 ),
                 ActionButton(
-                  icon: _isSaving
+                  icon: isSaving
                       ? Icons.hourglass_top_rounded
                       : Icons.check_circle_outline_rounded,
-                  text: _isSaving ? 'Saving...' : 'Save Settings',
+                  text: isSaving ? 'Saving...' : 'Save Settings',
                   variant: ButtonVariant.primary,
-                  onPressed: _isSaving ? null : _saveSettings,
+                  onPressed: isSaving ? null : _saveSettings,
                 ),
               ],
             ),
@@ -696,7 +560,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 }
 
-class _ThemeOptionCard extends StatefulWidget {
+class _ThemeOptionCard extends StatelessWidget {
   final String title;
   final String subtitle;
   final IconData icon;
@@ -714,113 +578,77 @@ class _ThemeOptionCard extends StatefulWidget {
   });
 
   @override
-  State<_ThemeOptionCard> createState() => _ThemeOptionCardState();
-}
-
-class _ThemeOptionCardState extends State<_ThemeOptionCard> {
-  bool _isHovered = false;
-
-  @override
   Widget build(BuildContext context) {
-    final isDark = widget.isDark;
-
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _isHovered = true),
-      onExit: (_) => setState(() => _isHovered = false),
-      child: Material(
-        color: Colors.transparent,
-        borderRadius: BorderRadius.circular(12),
-        child: InkWell(
-          onTap: widget.onTap,
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: isSelected
+              ? AppColors.primaryTint
+              : (isDark ? AppColors.darkBackground : const Color(0xFFF8FAFC)),
           borderRadius: BorderRadius.circular(12),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 150),
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: widget.isSelected
-                  ? AppColors.primaryTint
-                  : (_isHovered
-                      ? (isDark ? const Color(0xFF162035) : const Color(0xFFF1F5F9))
-                      : (isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC))),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: widget.isSelected
-                    ? AppColors.primary
-                    : (_isHovered
-                        ? AppColors.primary.withValues(alpha: 0.4)
-                        : (isDark ? AppColors.darkBorder : AppColors.lightBorder)),
-                width: widget.isSelected ? 2 : 1,
-              ),
-              boxShadow: widget.isSelected
-                  ? [
-                      BoxShadow(
-                        color: AppColors.primary.withValues(alpha: 0.16),
-                        blurRadius: 8,
-                        offset: const Offset(0, 2),
-                      ),
-                    ]
-                  : null,
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 42,
-                  height: 42,
-                  decoration: BoxDecoration(
-                    color: widget.isSelected
-                        ? AppColors.primary
-                        : (isDark ? const Color(0xFF1E283D) : const Color(0xFFE2E8F0)),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Icon(
-                    widget.icon,
-                    color: widget.isSelected
-                        ? Colors.white
-                        : (isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary),
-                    size: 21,
-                  ),
-                ),
-                const SizedBox(width: 13),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        widget.title,
-                        style: AppTextStyles.bodyMedium(
-                          color: widget.isSelected
-                              ? AppColors.primary
-                              : (isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary),
-                          weight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        widget.subtitle,
-                        style: AppTextStyles.caption(
-                          color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                if (widget.isSelected)
-                  const Icon(
-                    Icons.check_circle_rounded,
-                    color: AppColors.primary,
-                    size: 22,
-                  )
-                else
-                  Icon(
-                    Icons.radio_button_unchecked_rounded,
-                    color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
-                    size: 20,
-                  ),
-              ],
-            ),
+          border: Border.all(
+            color: isSelected
+                ? AppColors.primary
+                : (isDark ? AppColors.darkBorder : AppColors.lightBorder),
+            width: isSelected ? 2 : 1,
           ),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: isSelected
+                    ? AppColors.primary
+                    : (isDark ? AppColors.darkCard : const Color(0xFFE2E8F0)),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(
+                icon,
+                color: isSelected
+                    ? Colors.white
+                    : (isDark
+                        ? AppColors.darkTextSecondary
+                        : AppColors.lightTextSecondary),
+                size: 20,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: AppTextStyles.bodyMedium(
+                      color: isSelected
+                          ? AppColors.primary
+                          : (isDark
+                              ? AppColors.darkTextPrimary
+                              : AppColors.lightTextPrimary),
+                      weight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    style: AppTextStyles.caption(
+                      color: isDark
+                          ? AppColors.darkTextMuted
+                          : AppColors.lightTextMuted,
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );

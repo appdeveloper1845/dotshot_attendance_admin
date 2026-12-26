@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
+import '../../../core/services/logger_service.dart';
 import '../../../core/services/storage_service.dart';
 import '../../../app/theme/app_colors.dart';
 import '../../../app/theme/app_dimensions.dart';
@@ -17,6 +18,9 @@ class EmployeeProfileDialog extends StatelessWidget {
   final ValueChanged<Employee> onUpdate;
   final VoidCallback onToggleStatus;
   final VoidCallback onDelete;
+  final bool canEdit;
+  final bool canManageRoles;
+  final bool canDelete;
   final bool isLoading;
 
   const EmployeeProfileDialog({
@@ -25,6 +29,9 @@ class EmployeeProfileDialog extends StatelessWidget {
     required this.onUpdate,
     required this.onToggleStatus,
     required this.onDelete,
+    this.canEdit = true,
+    this.canManageRoles = false,
+    this.canDelete = true,
     this.isLoading = false,
   });
 
@@ -34,6 +41,7 @@ class EmployeeProfileDialog extends StatelessWidget {
       context: context,
       builder: (ctx) => _EditEmployeeDialog(
         employee: employee,
+        canManageRoles: canManageRoles,
         onSave: onUpdate,
       ),
     );
@@ -394,11 +402,15 @@ class EmployeeProfileDialog extends StatelessWidget {
                                       color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
                                     ),
                                     const SizedBox(width: 5),
-                                    Text(
-                                      'Face Biometric Status',
-                                      style: AppTextStyles.caption(
-                                        color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
-                                        weight: FontWeight.w600,
+                                    Expanded(
+                                      child: Text(
+                                        'Face Biometric Status',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: AppTextStyles.caption(
+                                          color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                                          weight: FontWeight.w600,
+                                        ),
                                       ),
                                     ),
                                   ],
@@ -432,7 +444,7 @@ class EmployeeProfileDialog extends StatelessWidget {
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              'Face embeddings are encrypted at rest with AES-256 for secure, real-time attendance punching.',
+                              'Face registration status is synced from the companion employee attendance app.',
                               style: AppTextStyles.caption(
                                 color: isDark ? const Color(0xFF93C5FD) : const Color(0xFF1D4ED8),
                                 weight: FontWeight.w500,
@@ -448,25 +460,58 @@ class EmployeeProfileDialog extends StatelessWidget {
                     const SizedBox(height: 16),
 
                     // Action Buttons Footer
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 8,
+                      runSpacing: 8,
                       children: [
-                        TextButton.icon(
-                          style: TextButton.styleFrom(
-                            foregroundColor: AppColors.error,
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (canDelete)
+                              TextButton.icon(
+                                style: TextButton.styleFrom(
+                                  foregroundColor: AppColors.error,
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                ),
+                                icon: const Icon(Icons.delete_outline, size: 16),
+                                label: const Text('Delete', style: TextStyle(fontWeight: FontWeight.w600)),
+                                onPressed: () => _confirmDelete(context),
+                              ),
+                            if (canEdit)
+                              TextButton.icon(
+                                style: TextButton.styleFrom(
+                                  foregroundColor: employee.isActive
+                                      ? AppColors.warning
+                                      : AppColors.success,
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                ),
+                                icon: Icon(
+                                  employee.isActive
+                                      ? Icons.pause_circle_outline_rounded
+                                      : Icons.play_circle_outline_rounded,
+                                  size: 16,
+                                ),
+                                label: Text(
+                                  employee.isActive ? 'Deactivate' : 'Activate',
+                                  style: const TextStyle(fontWeight: FontWeight.w600),
+                                ),
+                                onPressed: () {
+                                  Navigator.of(context).pop();
+                                  onToggleStatus();
+                                },
+                              ),
+                          ],
+                        ),
+                        if (canEdit)
+                          ActionButton(
+                            icon: Icons.edit_outlined,
+                            text: 'Edit Profile',
+                            variant: ButtonVariant.primary,
+                            height: 38,
+                            onPressed: () => _openEditDialog(context),
                           ),
-                          icon: const Icon(Icons.delete_outline, size: 16),
-                          label: const Text('Delete', style: TextStyle(fontWeight: FontWeight.w600)),
-                          onPressed: () => _confirmDelete(context),
-                        ),
-                        ActionButton(
-                          icon: Icons.edit_outlined,
-                          text: 'Edit Profile',
-                          variant: ButtonVariant.primary,
-                          height: 38,
-                          onPressed: () => _openEditDialog(context),
-                        ),
                       ],
                     ),
                   ],
@@ -583,20 +628,27 @@ class _DetailItem extends StatelessWidget {
 
 class _EditEmployeeDialog extends StatefulWidget {
   final Employee employee;
+  final bool canManageRoles;
   final ValueChanged<Employee> onSave;
 
-  const _EditEmployeeDialog({required this.employee, required this.onSave});
+  const _EditEmployeeDialog({
+    required this.employee,
+    required this.canManageRoles,
+    required this.onSave,
+  });
 
   @override
   State<_EditEmployeeDialog> createState() => _EditEmployeeDialogState();
 }
 
 class _EditEmployeeDialogState extends State<_EditEmployeeDialog> {
+  final _formKey = GlobalKey<FormState>();
   late final TextEditingController _nameController;
   late final TextEditingController _phoneController;
   late final TextEditingController _designationController;
   late String _selectedDepartment;
   late String _selectedRole;
+  late final List<String> _departmentOptions;
 
   @override
   void initState() {
@@ -604,9 +656,13 @@ class _EditEmployeeDialogState extends State<_EditEmployeeDialog> {
     _nameController = TextEditingController(text: widget.employee.name);
     _phoneController = TextEditingController(text: widget.employee.phoneNumber);
     _designationController = TextEditingController(text: widget.employee.designation);
-    _selectedDepartment = AppConstants.departments.contains(widget.employee.department)
-        ? widget.employee.department
-        : 'Development';
+    final baseDepts = AppConstants.departments.where((d) => d != 'All Departments').toList();
+    final existingDept = widget.employee.department.trim();
+    if (existingDept.isNotEmpty && !baseDepts.contains(existingDept)) {
+      baseDepts.add(existingDept);
+    }
+    _departmentOptions = baseDepts;
+    _selectedDepartment = existingDept.isNotEmpty ? existingDept : 'Development';
     _selectedRole = widget.employee.role;
   }
 
@@ -649,18 +705,23 @@ class _EditEmployeeDialogState extends State<_EditEmployeeDialog> {
   }
 
   Future<void> _submit() async {
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+
     setState(() => _isUploadingPhoto = true);
     String? finalPhotoUrl = widget.employee.photoUrl;
 
     if (_pickedPhotoBytes != null) {
       try {
-        final targetUid = widget.employee.uid.isNotEmpty ? widget.employee.uid : widget.employee.id;
+        final targetUid = widget.employee.uid.trim();
+        if (targetUid.isEmpty) {
+          throw Exception('Missing account UID for photo upload.');
+        }
         finalPhotoUrl = await StorageService().uploadProfileImage(
           uid: targetUid,
           bytes: _pickedPhotoBytes!,
         );
       } catch (e) {
-        debugPrint('[EditEmployeeDialog] Error uploading photo: $e');
+        LoggerService.error('EditEmployeeDialog', 'Error uploading photo', e);
         if (mounted) {
           setState(() => _isUploadingPhoto = false);
           ScaffoldMessenger.of(context).showSnackBar(
@@ -679,7 +740,7 @@ class _EditEmployeeDialogState extends State<_EditEmployeeDialog> {
       phoneNumber: _phoneController.text.trim(),
       designation: _designationController.text.trim(),
       department: _selectedDepartment,
-      role: _selectedRole,
+      role: widget.canManageRoles ? _selectedRole : widget.employee.role,
       photoUrl: finalPhotoUrl,
     );
     widget.onSave(updated);
@@ -717,7 +778,9 @@ class _EditEmployeeDialogState extends State<_EditEmployeeDialog> {
               child: SingleChildScrollView(
                 physics: const ClampingScrollPhysics(),
                 padding: EdgeInsets.all(contentPadding),
-                child: Column(
+                child: Form(
+                  key: _formKey,
+                  child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -836,15 +899,18 @@ class _EditEmployeeDialogState extends State<_EditEmployeeDialog> {
                       ),
                     ),
                     const SizedBox(height: 12),
-                    TextField(
+                    TextFormField(
                       controller: _nameController,
+                      validator: (val) => val == null || val.trim().isEmpty
+                          ? 'Full name is required'
+                          : null,
                       decoration: const InputDecoration(
-                        labelText: 'Full Name',
+                        labelText: 'Full Name *',
                         prefixIcon: Icon(Icons.person_outline, size: 18),
                       ),
                     ),
                     const SizedBox(height: 12),
-                    TextField(
+                    TextFormField(
                       controller: _designationController,
                       decoration: const InputDecoration(
                         labelText: 'Designation',
@@ -852,9 +918,16 @@ class _EditEmployeeDialogState extends State<_EditEmployeeDialog> {
                       ),
                     ),
                     const SizedBox(height: 12),
-                    TextField(
+                    TextFormField(
                       controller: _phoneController,
                       keyboardType: TextInputType.phone,
+                      validator: (val) {
+                        if (val == null || val.trim().isEmpty) return null;
+                        if (val.replaceAll(RegExp(r'\D'), '').length < 7) {
+                          return 'Enter a valid phone number';
+                        }
+                        return null;
+                      },
                       decoration: const InputDecoration(
                         labelText: 'Phone Number',
                         prefixIcon: Icon(Icons.phone_outlined, size: 18),
@@ -868,31 +941,32 @@ class _EditEmployeeDialogState extends State<_EditEmployeeDialog> {
                         prefixIcon: Icon(Icons.corporate_fare_outlined, size: 18),
                       ),
                       dropdownColor: isDark ? AppColors.darkCard : AppColors.lightCard,
-                      items: AppConstants.departments
-                          .where((d) => d != 'All Departments')
+                      items: _departmentOptions
                           .map((d) => DropdownMenuItem(value: d, child: Text(d, style: AppTextStyles.body())))
                           .toList(),
                       onChanged: (val) {
                         if (val != null) setState(() => _selectedDepartment = val);
                       },
                     ),
-                    const SizedBox(height: 12),
-                    DropdownButtonFormField<String>(
-                      initialValue: _selectedRole,
-                      decoration: const InputDecoration(
-                        labelText: 'Role / Access Level',
-                        prefixIcon: Icon(Icons.admin_panel_settings_outlined, size: 18),
+                    if (widget.canManageRoles) ...[
+                      const SizedBox(height: 12),
+                      DropdownButtonFormField<String>(
+                        initialValue: _selectedRole,
+                        decoration: const InputDecoration(
+                          labelText: 'Role / Access Level',
+                          prefixIcon: Icon(Icons.admin_panel_settings_outlined, size: 18),
+                        ),
+                        dropdownColor: isDark ? AppColors.darkCard : AppColors.lightCard,
+                        items: [
+                          DropdownMenuItem(value: 'employee', child: Text('Employee (Standard)', style: AppTextStyles.body())),
+                          DropdownMenuItem(value: 'manager', child: Text('Manager (Department Access)', style: AppTextStyles.body())),
+                          DropdownMenuItem(value: 'admin', child: Text('Admin (Full Access)', style: AppTextStyles.body())),
+                        ],
+                        onChanged: (val) {
+                          if (val != null) setState(() => _selectedRole = val);
+                        },
                       ),
-                      dropdownColor: isDark ? AppColors.darkCard : AppColors.lightCard,
-                      items: [
-                        DropdownMenuItem(value: 'employee', child: Text('Employee (Standard)', style: AppTextStyles.body())),
-                        DropdownMenuItem(value: 'manager', child: Text('Manager (Department Access)', style: AppTextStyles.body())),
-                        DropdownMenuItem(value: 'admin', child: Text('Admin (Full Access)', style: AppTextStyles.body())),
-                      ],
-                      onChanged: (val) {
-                        if (val != null) setState(() => _selectedRole = val);
-                      },
-                    ),
+                    ],
                     const SizedBox(height: 20),
                     Divider(
                       height: 1,
@@ -917,6 +991,7 @@ class _EditEmployeeDialogState extends State<_EditEmployeeDialog> {
                       ],
                     ),
                   ],
+                ),
                 ),
               ),
             ),

@@ -1,12 +1,16 @@
 import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
-import 'package:flutter/foundation.dart';
+import 'package:get/get.dart';
 import '../constants/app_constants.dart';
-import 'fcm_sender_service.dart';
+import 'logger_service.dart';
+import 'push_dispatch_service.dart';
 
-class FirestoreService {
-  /// Current DateTime in configured Indian Standard Time (IST, UTC+5:30)
+class FirestoreService extends GetxService {
+  /// Current DateTime in configured Indian Standard Time (IST, UTC+5:30).
+  /// NOTE: For duration differences between two instants, always compare UTC
+  /// or local `DateTime.now()` values directly — never subtract a local
+  /// Timestamp.toDate() from this shifted wall-clock value.
   static DateTime get nowIst =>
       DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
 
@@ -14,8 +18,22 @@ class FirestoreService {
   factory FirestoreService() => _instance;
   FirestoreService._internal();
 
+  static FirestoreService get to {
+    if (Get.isRegistered<FirestoreService>()) {
+      return Get.find<FirestoreService>();
+    }
+    return _instance;
+  }
+
   FirebaseFirestore? get firestore =>
       Firebase.apps.isNotEmpty ? FirebaseFirestore.instance : null;
+
+  PushDispatchService get _pushDispatcher {
+    if (Get.isRegistered<PushDispatchService>()) {
+      return Get.find<PushDispatchService>();
+    }
+    return PushDispatchService();
+  }
 
   // Collection references
   CollectionReference<Map<String, dynamic>>? get usersRef =>
@@ -83,7 +101,7 @@ class FirestoreService {
   }) async {
     final fs = firestore;
     if (fs == null) {
-      debugPrint('[FirestoreService] Firestore uninitialized. Skipping processLeaveDecision.');
+      LoggerService.warn('FirestoreService', 'Firestore uninitialized. Skipping processLeaveDecision.');
       return;
     }
 
@@ -102,7 +120,7 @@ class FirestoreService {
           targetUid = userSnap.docs.first.id;
         }
       } catch (e) {
-        debugPrint('[FirestoreService] Could not lookup user by employeeId: $e');
+        LoggerService.warn('FirestoreService', 'Could not lookup user by employeeId', e);
       }
     }
 
@@ -158,64 +176,88 @@ class FirestoreService {
         final attendanceId = getAttendanceId(employeeId, date.trim());
         final attDocRef = fs.collection(AppConstants.colAttendance).doc(attendanceId);
 
-        batch.set(
-          attDocRef,
-          {
-              'employeeId': employeeId.trim(),
-              'empId': employeeId.trim(),
-              'uid': targetUid.isNotEmpty ? targetUid : userId.trim(),
-              'userId': targetUid.isNotEmpty ? targetUid : userId.trim(),
-              if (employeeName != null && employeeName.trim().isNotEmpty) ...{
-                'employeeName': employeeName.trim(),
-                'name': employeeName.trim(),
-                'Username': employeeName.trim(),
-                'displayName': employeeName.trim(),
-              },
-              'date': date.trim(),
-              'status': AppConstants.statusAbsent,
-              'leaveStatus': 'Rejected',
-              'rejectionReason': adminRemarks ?? 'Declined by Admin',
-              'adminRemarks': adminRemarks ?? 'Declined by Admin',
-              'workingHours': '00h 00m',
-              'updatedAt': now,
-            },
-            SetOptions(merge: true),
-          );
+        // Preserve any valid check-in record if the employee actually worked that day.
+        bool hasExistingPunch = false;
+        try {
+          final existing = await attDocRef.get();
+          if (existing.exists) {
+            final d = existing.data();
+            hasExistingPunch = d?['checkInTime'] != null || d?['checkIn'] != null;
+          }
+        } catch (e) {
+          LoggerService.warn('FirestoreService', 'Could not inspect existing attendance doc', e);
         }
-      }
 
-    // 3. Create in-app notification for the employee
+        final rejectionPatch = <String, dynamic>{
+          'employeeId': employeeId.trim(),
+          'empId': employeeId.trim(),
+          'uid': targetUid.isNotEmpty ? targetUid : userId.trim(),
+          'userId': targetUid.isNotEmpty ? targetUid : userId.trim(),
+          if (employeeName != null && employeeName.trim().isNotEmpty) ...{
+            'employeeName': employeeName.trim(),
+            'name': employeeName.trim(),
+            'Username': employeeName.trim(),
+            'displayName': employeeName.trim(),
+          },
+          'date': date.trim(),
+          'leaveStatus': 'Rejected',
+          'rejectionReason': adminRemarks ?? 'Declined by Admin',
+          'adminRemarks': adminRemarks ?? 'Declined by Admin',
+          'updatedAt': now,
+          if (!hasExistingPunch) 'status': AppConstants.statusAbsent,
+          if (!hasExistingPunch) 'workingHours': '00h 00m',
+        };
+
+        batch.set(attDocRef, rejectionPatch, SetOptions(merge: true));
+      }
+    }
+
+    // 3. Create deterministic in-app notification for the employee using resolved targetUid.
+    // Never overwrite an existing notification so `isRead` is never reset to false.
     if (targetUid.isNotEmpty) {
+      final notifDocId = 'leave_decision_${requestId}_${decision.toLowerCase()}';
       final notifDocRef = fs
           .collection(AppConstants.colUsers)
-          .doc(userId.trim())
+          .doc(targetUid)
           .collection(AppConstants.colNotifications)
-          .doc();
-      batch.set(notifDocRef, {
-        'id': notifDocRef.id,
-        'title': 'Leave Request $decision',
-        'message': decision == 'Approved'
-            ? 'Your leave request for ${dates.join(", ")} has been approved by $adminName.'
-            : 'Your leave request for ${dates.join(", ")} was declined. Reason: ${adminRemarks ?? "Not specified"}.',
-        'type': 'leave_request_updated',
-        'isRead': false,
-        'createdAt': now,
-        'data': {
-          'requestId': requestId,
-          'status': decision,
-          'dates': dates,
-        },
-      });
+          .doc(notifDocId);
+
+      bool alreadyExists = false;
+      try {
+        final existingNotif = await notifDocRef.get();
+        alreadyExists = existingNotif.exists;
+      } catch (e) {
+        LoggerService.warn('FirestoreService', 'Could not check existing leave notification', e);
+      }
+
+      if (!alreadyExists) {
+        batch.set(notifDocRef, {
+          'id': notifDocId,
+          'title': 'Leave Request $decision',
+          'message': decision == 'Approved'
+              ? 'Your leave request for ${dates.join(", ")} has been approved by $adminName.'
+              : 'Your leave request for ${dates.join(", ")} was declined. Reason: ${adminRemarks ?? "Not specified"}.',
+          'type': 'leave_request_updated',
+          'isRead': false,
+          'createdAt': now,
+          'data': {
+            'requestId': requestId,
+            'status': decision,
+            'dates': dates,
+          },
+        });
+      }
     }
 
     await batch.commit();
-    debugPrint('[FirestoreService] Successfully processed leave decision: $requestId -> $decision');
+    LoggerService.info('FirestoreService', 'Processed leave decision: $requestId -> $decision');
 
-    // Direct background FCM push to the employee's phone so it wakes up even when closed / in background!
-    if (userId.trim().isNotEmpty) {
+    // Enqueue Spark-compatible push dispatch job (no client-side private key)
+    if (targetUid.isNotEmpty) {
       unawaited(
-        FcmSenderService.instance.sendToUser(
-          targetUserId: userId.trim(),
+        _pushDispatcher.enqueueToUser(
+          targetUserId: targetUid,
+          senderUidOverride: adminUid,
           title: 'Leave Request $decision',
           body: decision == 'Approved'
               ? 'Your leave request for ${dates.join(", ")} has been approved by $adminName.'
@@ -246,7 +288,7 @@ class FirestoreService {
   }) async {
     final fs = firestore;
     if (fs == null) {
-      debugPrint('[FirestoreService] Firestore uninitialized. Skipping createTaskWithNotification.');
+      LoggerService.warn('FirestoreService', 'Firestore uninitialized. Skipping createTaskWithNotification.');
       return 'task_${DateTime.now().millisecondsSinceEpoch}';
     }
 
@@ -264,6 +306,7 @@ class FirestoreService {
       'priority': priority,
       'status': 'Pending',
       'assignedTo': assignedToUid.trim(),
+      'assignedToUid': assignedToUid.trim(),
       'assignedEmployeeId': assignedToUid.trim(),
       'assignedEmployeeName': targetAssigneeName,
       'assignedToName': targetAssigneeName,
@@ -299,11 +342,12 @@ class FirestoreService {
 
     await batch.commit();
 
-    // Direct background FCM push to the assigned employee's phone
+    // Enqueue Spark-compatible push dispatch job
     if (assignedToUid.trim().isNotEmpty) {
       unawaited(
-        FcmSenderService.instance.sendToUser(
+        _pushDispatcher.enqueueToUser(
           targetUserId: assignedToUid.trim(),
+          senderUidOverride: assignedByUid,
           title: 'New Task Assigned',
           body: '$assignedByName assigned you: "$title" (${priority.toUpperCase()} priority, due: $dueDate)',
           channelId: 'attendance_notifications',

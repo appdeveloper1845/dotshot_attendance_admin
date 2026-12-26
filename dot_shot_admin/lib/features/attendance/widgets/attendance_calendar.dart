@@ -7,16 +7,15 @@ import '../../../core/responsive/screen_type.dart';
 import '../../../core/services/firestore_service.dart';
 import '../../../models/admin_leave.dart';
 import '../../../models/user_model.dart';
-import '../../../repositories/admin_leave_repository.dart';
-import '../../../repositories/attendance_repository.dart';
+import '../controllers/attendance_controller.dart';
 import 'admin_leave_detail_dialog.dart';
 import 'admin_leave_dialog.dart';
 
 class AttendanceCalendar extends StatefulWidget {
   final DateTime selectedDate;
   final ValueChanged<DateTime> onDateSelected;
-  final AttendanceRepository repository;
-  final AdminLeaveRepository? adminLeaveRepo;
+  final AttendanceController repository;
+  final AttendanceController? adminLeaveRepo;
   final UserModel? currentUser;
   final VoidCallback? onManageLeavesPressed;
 
@@ -139,13 +138,17 @@ class _AttendanceCalendarState extends State<AttendanceCalendar> {
                     : (isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary),
               ),
               const SizedBox(width: 5),
-              Text(
-                'Multi-Date',
-                style: AppTextStyles.caption(
+              Flexible(
+                child: Text(
+                  'Multi-Date',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTextStyles.caption(
                   color: _isMultiSelectMode
                       ? AppColors.primary
                       : (isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary),
                   weight: FontWeight.w600,
+                ),
                 ),
               ),
             ],
@@ -182,11 +185,15 @@ class _AttendanceCalendarState extends State<AttendanceCalendar> {
           children: [
             const Icon(Icons.add, size: 16, color: Colors.white),
             const SizedBox(width: 4),
-            Text(
-              'Declare Leave',
-              style: AppTextStyles.caption(
+            Flexible(
+              child: Text(
+                'Declare Leave',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTextStyles.caption(
                 color: Colors.white,
                 weight: FontWeight.w700,
+              ),
               ),
             ),
           ],
@@ -508,6 +515,7 @@ class _AttendanceCalendarState extends State<AttendanceCalendar> {
             children: const [
               _LegendItem(label: 'Present', color: AppColors.present),
               _LegendItem(label: 'Half Day', color: AppColors.halfDay),
+              _LegendItem(label: 'Forgot Checkout', color: AppColors.warning),
               _LegendItem(label: 'Leave', color: AppColors.leave),
               _LegendItem(label: 'Pending Leave', color: Color(0xFFF59E0B)),
               _LegendItem(label: 'Absent', color: AppColors.absent),
@@ -667,6 +675,10 @@ class _CalendarDayTileState extends State<_CalendarDayTile> {
           bg = isDark ? const Color(0xFF241A0E) : const Color(0xFFFFFBEB);
           border = isDark ? const Color(0xFF5A3E16) : const Color(0xFFFDE68A);
           break;
+        case AttendanceDayStatus.forgotCheckout:
+          bg = AppColors.warning.withValues(alpha: isDark ? 0.22 : 0.15);
+          border = AppColors.warning.withValues(alpha: isDark ? 0.75 : 0.55);
+          break;
         case AttendanceDayStatus.leave:
           bg = isDark ? const Color(0xFF1E142B) : const Color(0xFFF5F3FF);
           border = isDark ? const Color(0xFF4C1D95) : const Color(0xFFDDD6FE);
@@ -674,6 +686,10 @@ class _CalendarDayTileState extends State<_CalendarDayTile> {
         case AttendanceDayStatus.absent:
           bg = isDark ? const Color(0xFF221113) : const Color(0xFFFEF2F2);
           border = isDark ? const Color(0xFF541C21) : const Color(0xFFFECACA);
+          break;
+        case AttendanceDayStatus.future:
+          bg = isDark ? AppColors.darkCard : AppColors.lightCard;
+          border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
           break;
         case AttendanceDayStatus.officeLeave:
           bg = AppColors.officeLeave.withValues(alpha: isDark ? 0.22 : 0.14);
@@ -738,6 +754,28 @@ class _CalendarDayTileState extends State<_CalendarDayTile> {
             ),
           ),
         ),
+        // Indicator for Forgot Checkout - Amber warning dot
+        if (widget.status == AttendanceDayStatus.forgotCheckout &&
+            !isDeclareAdminLeaveDate)
+          Positioned(
+            top: 2,
+            right: 2,
+            child: Container(
+              key: Key('forgot_checkout_dot_${widget.day}'),
+              width: 6,
+              height: 6,
+              decoration: BoxDecoration(
+                color: AppColors.warning,
+                shape: BoxShape.circle,
+                boxShadow: [
+                  BoxShadow(
+                    color: AppColors.warning.withValues(alpha: 0.8),
+                    blurRadius: 3,
+                  ),
+                ],
+              ),
+            ),
+          ),
         // Indicator for Declare Admin Leave - Red dot (specifically excluded for Office Leave dates)
         if (shouldShowRedIndicator)
           Positioned(
@@ -779,6 +817,18 @@ class _CalendarDayTileState extends State<_CalendarDayTile> {
           color: isDark ? const Color(0xFF1E283D) : const Color(0xFF0F172A),
           borderRadius: AppDimensions.roundedMedium,
           border: Border.all(color: AppColors.error.withValues(alpha: 0.6)),
+        ),
+        textStyle: AppTextStyles.caption(color: Colors.white).copyWith(height: 1.35),
+        child: tileContent,
+      );
+    } else if (widget.status == AttendanceDayStatus.forgotCheckout) {
+      tileContent = Tooltip(
+        message: 'Forgot Checkout — Missing/auto-closed checkout. Tap to inspect or correct.',
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: isDark ? AppColors.darkCard : const Color(0xFF0F172A),
+          borderRadius: AppDimensions.roundedMedium,
+          border: Border.all(color: AppColors.warning.withValues(alpha: 0.7)),
         ),
         textStyle: AppTextStyles.caption(color: Colors.white).copyWith(height: 1.35),
         child: tileContent,

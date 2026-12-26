@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../core/services/firestore_service.dart';
+import '../core/utils/string_utils.dart';
 import 'employee.dart';
 
 class TaskItem {
@@ -38,6 +39,33 @@ class TaskItem {
     this.createdAt,
     this.updatedAt,
   });
+
+  bool isOverdueAt(DateTime referenceDate) {
+    if (isCompleted || status.toLowerCase().trim() == 'completed') {
+      return false;
+    }
+    final raw = dueDate.trim();
+    if (raw.isEmpty || raw.toLowerCase() == 'no due date') return false;
+
+    final isoMatch = RegExp(r'(\d{4})-(\d{2})-(\d{2})').firstMatch(raw);
+    if (isoMatch != null) {
+      final year = int.tryParse(isoMatch.group(1)!);
+      final month = int.tryParse(isoMatch.group(2)!);
+      final day = int.tryParse(isoMatch.group(3)!);
+      if (year != null && month != null && day != null) {
+        final due = DateTime(year, month, day);
+        final today = DateTime(
+          referenceDate.year,
+          referenceDate.month,
+          referenceDate.day,
+        );
+        return due.isBefore(today);
+      }
+    }
+    return false;
+  }
+
+  bool get isOverdue => isOverdueAt(DateTime.now());
 
   TaskItem copyWith({
     String? id,
@@ -92,7 +120,12 @@ class TaskItem {
     final status = (data['status'] ?? 'Pending').toString();
     final isDone = status.toLowerCase() == 'completed' || data['isCompleted'] == true;
 
-    final assignedTo = (data['assignedTo'] ?? data['assignedEmployeeId'] ?? '').toString();
+    final assignedTo = (data['assignedToUid'] ??
+            data['assignedTo'] ??
+            data['assignedEmployeeId'] ??
+            '')
+        .toString()
+        .trim();
 
     String extractAssigneeName() {
       if (resolvedAssigneeName != null &&
@@ -150,7 +183,7 @@ class TaskItem {
       description: desc,
       assignedEmployeeId: assignedTo,
       assignedEmployeeName: assigneeName.isNotEmpty ? assigneeName : 'Team member',
-      initials: generateInitials(assigneeName),
+      initials: StringUtils.generateInitials(assigneeName),
       dueDate: dueDate,
       status: status,
       priority: priority,
@@ -171,6 +204,7 @@ class TaskItem {
       'priority': priority,
       'status': status,
       'assignedTo': assignedEmployeeId,
+      'assignedToUid': assignedEmployeeId,
       'assignedEmployeeId': assignedEmployeeId,
       'assignedEmployeeName': assignedEmployeeName,
       'assignedToName': assignedEmployeeName,
@@ -183,12 +217,6 @@ class TaskItem {
     };
   }
 
-  static String generateInitials(String name) {
-    final parts = name.trim().split(RegExp(r'\s+'));
-    if (parts.isEmpty || parts[0].isEmpty) return 'EM';
-    if (parts.length == 1) {
-      return parts[0].substring(0, parts[0].length >= 2 ? 2 : 1).toUpperCase();
-    }
-    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
-  }
+  static String generateInitials(String name) =>
+      StringUtils.generateInitials(name);
 }

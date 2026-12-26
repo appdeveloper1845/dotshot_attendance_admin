@@ -96,11 +96,19 @@ class EmployeeTable extends StatelessWidget {
 
           const Divider(height: 1),
 
-          // Table Rows
-          ...employees.map((emp) => _EmployeeTableRow(
+          // Virtualized Table Rows
+          ListView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: employees.length,
+            itemBuilder: (context, index) {
+              final emp = employees[index];
+              return _EmployeeTableRow(
                 employee: emp,
                 onTap: onEmployeeTap != null ? () => onEmployeeTap!(emp) : null,
-              )),
+              );
+            },
+          ),
         ],
       ),
     );
@@ -136,7 +144,7 @@ class _EmployeeTableRowState extends State<_EmployeeTableRow> {
           padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
           decoration: BoxDecoration(
             color: _isHovered
-                ? (isDark ? const Color(0xFF141D30) : const Color(0xFFF1F5F9))
+                ? (isDark ? AppColors.darkCardHover : const Color(0xFFF1F5F9))
                 : Colors.transparent,
             border: Border(
               bottom: BorderSide(

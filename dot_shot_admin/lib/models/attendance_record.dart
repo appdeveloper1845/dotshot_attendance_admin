@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart';
 import '../core/services/firestore_service.dart';
+import '../core/utils/attendance_calculator.dart';
 import 'employee.dart';
 
 class AttendanceRecord {
@@ -35,6 +36,8 @@ class AttendanceRecord {
   final String? leaveType;
   final String? leaveReason;
   final String? leaveStatus;
+  final bool isAutoCheckout;
+  final String? checkoutType;
   final String? photoUrl;
   final DateTime? createdAt;
   final DateTime? updatedAt;
@@ -71,26 +74,54 @@ class AttendanceRecord {
     this.leaveType,
     this.leaveReason,
     this.leaveStatus,
+    this.isAutoCheckout = false,
+    this.checkoutType,
     this.photoUrl,
     this.createdAt,
     this.updatedAt,
   });
 
+  bool get isForgotCheckout =>
+      status.toLowerCase().contains('forgot') ||
+      isAutoCheckout ||
+      (checkoutType?.toLowerCase().trim() == 'auto_checkout');
+
+  /// True if the record was explicitly marked Forgot Checkout / auto-checkout,
+  /// OR if it is a prior IST day (`dateKey < todayIstKey`) with a check-in and
+  /// a missing/null checkout (without modifying the stored record or inventing
+  /// a checkout time).
+  bool isMissedCheckoutBefore(String todayIstKey) {
+    if (isForgotCheckout) return true;
+    if (isOnLeave || isWeekOff || isAbsent) return false;
+    final hasCheckIn = checkInTime != null ||
+        (checkIn.trim().isNotEmpty &&
+            checkIn.trim() != '--' &&
+            checkIn.trim() != '-- : --');
+    final hasCheckOut = checkOutTime != null ||
+        (checkOut.trim().isNotEmpty &&
+            checkOut.trim() != '--' &&
+            checkOut.trim() != '-- : --');
+    return hasCheckIn && !hasCheckOut && dateKey.compareTo(todayIstKey) < 0;
+  }
+
   bool get isPresent =>
-      status.toUpperCase() == 'FULL DAY' ||
-      status.toLowerCase() == 'present' ||
-      status.toLowerCase() == 'working' ||
-      status.toLowerCase() == 'on break';
+      !isForgotCheckout &&
+      (status.toUpperCase() == 'FULL DAY' ||
+          status.toLowerCase() == 'present' ||
+          status.toLowerCase() == 'working' ||
+          status.toLowerCase() == 'on break');
   bool get isFullDay =>
-      status.toUpperCase() == 'FULL DAY' || status.toLowerCase() == 'present';
+      !isForgotCheckout &&
+      (status.toUpperCase() == 'FULL DAY' || status.toLowerCase() == 'present');
   bool get isHalfDay =>
-      status.toUpperCase() == 'HALF DAY' ||
-      status.toLowerCase() == 'half day' ||
-      status.toLowerCase() == 'half-day';
-  bool get isWorking => status.toLowerCase() == 'working';
+      !isForgotCheckout &&
+      (status.toUpperCase() == 'HALF DAY' ||
+          status.toLowerCase() == 'half day' ||
+          status.toLowerCase() == 'half-day');
+  bool get isWorking => !isForgotCheckout && status.toLowerCase() == 'working';
   bool get isOnLeave =>
       status.toLowerCase() == 'leave' || status.toLowerCase() == 'on leave';
-  bool get isAbsent => status.toLowerCase() == 'absent';
+  bool get isAbsent => !isForgotCheckout && status.toLowerCase() == 'absent';
   bool get isWeekOff =>
       status.toLowerCase() == 'week off' || status.toLowerCase() == 'sunday';
   String get cleanEmployeeName => Employee.cleanNameOf(employeeName);
@@ -127,6 +158,8 @@ class AttendanceRecord {
     String? leaveType,
     String? leaveReason,
     String? leaveStatus,
+    bool? isAutoCheckout,
+    String? checkoutType,
     String? photoUrl,
     DateTime? createdAt,
     DateTime? updatedAt,
@@ -163,6 +196,8 @@ class AttendanceRecord {
       leaveType: leaveType ?? this.leaveType,
       leaveReason: leaveReason ?? this.leaveReason,
       leaveStatus: leaveStatus ?? this.leaveStatus,
+      isAutoCheckout: isAutoCheckout ?? this.isAutoCheckout,
+      checkoutType: checkoutType ?? this.checkoutType,
       photoUrl: photoUrl ?? this.photoUrl,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
@@ -192,7 +227,8 @@ class AttendanceRecord {
     String rawDateKey = '';
     final rawDateVal = data['date'] ?? data['dateKey'] ?? data['attendanceDate'] ?? data['dateStr'];
     if (rawDateVal is Timestamp) {
-      recordDate = rawDateVal.toDate();
+      final rawDt = rawDateVal.toDate().toUtc().add(const Duration(hours: 5, minutes: 30));
+      recordDate = DateTime(rawDt.year, rawDt.month, rawDt.day);
       rawDateKey = FirestoreService.formatDateKey(recordDate);
     } else if (rawDateVal is String && rawDateVal.trim().isNotEmpty) {
       rawDateKey = rawDateVal.trim();
@@ -232,27 +268,35 @@ class AttendanceRecord {
     final int totalBreakMins = (data['totalBreakMinutes'] as num?)?.toInt() ?? breakMins;
     final isOnBreak = data['isOnBreak'] == true || data['is_on_break'] == true;
 
-    // Automatic calculation of working hours if missing or zero
+    // Automatic calculation of working hours using true UTC instants (no TZ shift)
     String workingHours = (data['workingHours'] ?? data['workTime'] ?? data['working_hours'] ?? '').toString().trim();
     if (workingHours.isEmpty || workingHours == '00h 00m' || workingHours == '--') {
       if (checkInDt != null) {
-        final endRef = checkOutDt ?? FirestoreService.nowIst;
-        final totalMins = endRef.difference(checkInDt).inMinutes;
-        final netMins = (totalMins - totalBreakMins).clamp(0, 1440);
-        final h = (netMins ~/ 60).toString().padLeft(2, '0');
-        final m = (netMins % 60).toString().padLeft(2, '0');
-        workingHours = '${h}h ${m}m';
+        final netMins = AttendanceCalculator.calculateDurationMinutes(
+          checkIn: checkInDt,
+          checkOut: checkOutDt,
+          breakMinutes: totalBreakMins,
+          allowOvernight: checkOutDt != null,
+        );
+        workingHours = AttendanceCalculator.formatDuration(netMins);
       } else {
         workingHours = '00h 00m';
       }
     }
 
-    // Status Normalization
-    final rawStatusString = (data['status'] ?? data['attendanceStatus'] ?? '').toString().trim();
+    // Status Normalization (explicitly recognizes Forgot Checkout & auto-checkout)
+    final bool isAutoCheckout = data['isAutoCheckout'] == true;
+    final String? checkoutType = data['checkoutType']?.toString().trim();
+    final rawStatusString =
+        (data['status'] ?? data['attendanceStatus'] ?? '').toString().trim();
     String normalizedStatus;
     final statusLower = rawStatusString.toLowerCase();
 
-    if (statusLower.contains('half')) {
+    if (statusLower.contains('forgot') ||
+        isAutoCheckout ||
+        checkoutType?.toLowerCase() == 'auto_checkout') {
+      normalizedStatus = 'Forgot Checkout';
+    } else if (statusLower.contains('half')) {
       normalizedStatus = 'HALF DAY';
     } else if (statusLower.contains('leave')) {
       normalizedStatus = 'Leave';
@@ -386,7 +430,7 @@ class AttendanceRecord {
       checkOut: outStr,
       workTime: workingHours,
       status: normalizedStatus,
-      faceVerified: data['faceVerified'] == true || data['face_verified'] == true || true,
+      faceVerified: data['faceVerified'] == true || data['face_verified'] == true,
       gpsDistance: locVerified ? 'Within 50m' : 'Out of Bounds',
       checkInLatitude: inLat,
       checkInLongitude: inLon,
@@ -404,6 +448,10 @@ class AttendanceRecord {
       leaveType: data['leaveType']?.toString(),
       leaveReason: data['leaveReason']?.toString(),
       leaveStatus: data['leaveStatus']?.toString(),
+      isAutoCheckout: isAutoCheckout,
+      checkoutType: (checkoutType != null && checkoutType.isNotEmpty)
+          ? checkoutType
+          : null,
       photoUrl: effectivePhoto,
       createdAt: FirestoreService.parseDateTime(data['createdAt']),
       updatedAt: FirestoreService.parseDateTime(data['updatedAt']),
@@ -440,6 +488,9 @@ class AttendanceRecord {
       if (leaveType != null) 'leaveType': leaveType,
       if (leaveReason != null) 'leaveReason': leaveReason,
       if (leaveStatus != null) 'leaveStatus': leaveStatus,
+      if (isAutoCheckout) 'isAutoCheckout': true,
+      if (checkoutType != null && checkoutType!.isNotEmpty)
+        'checkoutType': checkoutType,
       if (photoUrl != null && photoUrl!.isNotEmpty) ...{
         'photoUrl': photoUrl,
         'photoURL': photoUrl,
