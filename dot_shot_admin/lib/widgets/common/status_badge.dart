@@ -42,6 +42,14 @@ class StatusBadge extends StatelessWidget {
           color: AppColors.halfDay,
           style: style,
         );
+      case 'forgot checkout':
+      case 'forgot-checkout':
+      case 'auto checkout':
+        return StatusBadge(
+          label: status,
+          color: AppColors.warning,
+          style: style,
+        );
       case 'absent':
       case 'inactive':
       case 'rejected':

@@ -7,7 +7,7 @@ import 'package:dot_shot_admin/repositories/notification_repository.dart';
 void main() {
   group('AppNotification Model Tests', () {
     test('IST Date Grouping accurately classifies Today, Yesterday, and Previous Dates', () {
-      final nowIst = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+      final nowIst = DateTime.now().toUtc();
       final todayDt = nowIst;
       final yesterdayDt = nowIst.subtract(const Duration(days: 1));
       final previousDt = nowIst.subtract(const Duration(days: 5));
@@ -167,7 +167,7 @@ void main() {
 
   group('NotificationRepository Date-Wise & Filter Tests', () {
     late NotificationRepository repo;
-    final nowIst = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+    final nowIst = DateTime.now().toUtc();
 
     final sampleNotifications = [
       AppNotification(
@@ -753,7 +753,7 @@ void main() {
 
   group('Dashboard Recent Activity Synchronization & Display Tests', () {
     late NotificationRepository repo;
-    final nowIst = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+    final nowIst = DateTime.now().toUtc();
 
     // Helper to generate 24 notifications with varied categories, dates, and read statuses
     List<AppNotification> generate24Notifications() {
@@ -1087,7 +1087,7 @@ void main() {
           home: Scaffold(
             body: SingleChildScrollView(
               child: RecentActivityCard(
-                notificationRepo: repo,
+                onMarkNotificationRead: repo.markAsRead,
                 notifications: repo.validNotifications,
               ),
             ),
@@ -1166,7 +1166,7 @@ void main() {
           home: Scaffold(
             body: SingleChildScrollView(
               child: RecentActivityCard(
-                notificationRepo: repo,
+                onMarkNotificationRead: repo.markAsRead,
                 notifications: repo.validNotifications,
               ),
             ),
@@ -1196,7 +1196,7 @@ void main() {
               child: ListenableBuilder(
                 listenable: repo,
                 builder: (context, _) => RecentActivityCard(
-                  notificationRepo: repo,
+                  onMarkNotificationRead: repo.markAsRead,
                   notifications: repo.validNotifications,
                 ),
               ),
@@ -1264,7 +1264,7 @@ void main() {
           home: Scaffold(
             body: SingleChildScrollView(
               child: RecentActivityCard(
-                notificationRepo: repo,
+                onMarkNotificationRead: repo.markAsRead,
                 notifications: repo.validNotifications,
               ),
             ),
@@ -1327,7 +1327,7 @@ void main() {
           home: Scaffold(
             body: SingleChildScrollView(
               child: RecentActivityCard(
-                notificationRepo: repo,
+                onMarkNotificationRead: repo.markAsRead,
                 notifications: repo.validNotifications,
               ),
             ),
@@ -1360,7 +1360,7 @@ void main() {
               child: ListenableBuilder(
                 listenable: repo,
                 builder: (context, _) => RecentActivityCard(
-                  notificationRepo: repo,
+                  onMarkNotificationRead: repo.markAsRead,
                   notifications: repo.validNotifications,
                   onNavigateToSection: (sec) {
                     navigatedIndex = sec;
@@ -1404,7 +1404,7 @@ void main() {
           home: Scaffold(
             body: SingleChildScrollView(
               child: RecentActivityCard(
-                notificationRepo: repo,
+                onMarkNotificationRead: repo.markAsRead,
                 notifications: repo.validNotifications,
               ),
             ),

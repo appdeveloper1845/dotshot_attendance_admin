@@ -85,60 +85,79 @@ class EmployeeCard extends StatelessWidget {
           // Details Row: ID, Department, Face ID
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'EMPLOYEE ID',
-                    style: AppTextStyles.caption(
-                      color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
-                      uppercase: true,
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'EMPLOYEE ID',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTextStyles.caption(
+                        color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                        uppercase: true,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    employee.id,
-                    style: AppTextStyles.bodySmall(
-                      color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                      weight: FontWeight.w600,
+                    const SizedBox(height: 2),
+                    Text(
+                      employee.id,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTextStyles.bodySmall(
+                        color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                        weight: FontWeight.w600,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'DEPARTMENT',
-                    style: AppTextStyles.caption(
-                      color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
-                      uppercase: true,
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'DEPARTMENT',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTextStyles.caption(
+                        color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                        uppercase: true,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    employee.department,
-                    style: AppTextStyles.bodySmall(
-                      color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                      weight: FontWeight.w500,
+                    const SizedBox(height: 2),
+                    Text(
+                      employee.department,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTextStyles.bodySmall(
+                        color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                        weight: FontWeight.w500,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text(
-                    'FACE ID',
-                    style: AppTextStyles.caption(
-                      color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
-                      uppercase: true,
+              const SizedBox(width: 8),
+              Flexible(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      'FACE ID',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTextStyles.caption(
+                        color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                        uppercase: true,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 2),
-                  StatusBadge.faceId(employee.faceIdStatus),
-                ],
+                    const SizedBox(height: 2),
+                    StatusBadge.faceId(employee.faceIdStatus),
+                  ],
+                ),
               ),
             ],
           ),

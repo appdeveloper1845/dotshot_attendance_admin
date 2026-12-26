@@ -1,6 +1,5 @@
-import 'dart:core';
-
 import 'package:flutter/material.dart';
+import 'package:get/get.dart' hide ScreenType;
 import 'package:intl/intl.dart';
 import '../../../app/theme/app_colors.dart';
 import '../../../app/theme/app_dimensions.dart';
@@ -10,34 +9,31 @@ import '../../../core/services/attendance_export_service.dart';
 import '../../../core/services/firestore_service.dart';
 import '../../../models/attendance_record.dart';
 import '../../../models/employee.dart';
-import '../../../repositories/attendance_repository.dart';
-import '../../../repositories/employee_repository.dart';
+import '../../../models/user_model.dart';
 import '../../../widgets/common/action_button.dart';
 import '../../../widgets/common/employee_avatar.dart';
 import '../../../widgets/common/shimmer_loading.dart';
 import '../../../widgets/common/stat_card.dart';
 import '../../../widgets/common/status_badge.dart';
+import '../controllers/attendance_controller.dart';
+import '../controllers/salary_controller.dart';
+import '../widgets/admin_leave_detail_dialog.dart';
+import '../widgets/admin_leave_dialog.dart';
 import '../widgets/attendance_calendar.dart';
 import '../widgets/attendance_correction_dialog.dart';
 import '../widgets/attendance_detail_card.dart';
 import '../widgets/daily_attendance_record_dialog.dart';
 import '../widgets/day_summary_card.dart';
-import '../../../models/user_model.dart';
-import '../../../repositories/admin_leave_repository.dart';
-import '../widgets/admin_leave_detail_dialog.dart';
-import '../widgets/admin_leave_dialog.dart';
+import '../widgets/monthly_salary_widget.dart';
 
+/// Pure GetX Attendance screen. Contains ZERO legacy ChangeNotifier dependencies.
 class AttendanceScreen extends StatefulWidget {
-  final AttendanceRepository attendanceRepo;
-  final EmployeeRepository employeeRepo;
-  final AdminLeaveRepository? adminLeaveRepo;
+  final AttendanceController? controller;
   final UserModel? currentUser;
 
   const AttendanceScreen({
     super.key,
-    required this.attendanceRepo,
-    required this.employeeRepo,
-    this.adminLeaveRepo,
+    this.controller,
     this.currentUser,
   });
 
@@ -47,24 +43,19 @@ class AttendanceScreen extends StatefulWidget {
 
 class _AttendanceScreenState extends State<AttendanceScreen> {
   final TextEditingController _searchController = TextEditingController();
-  AdminLeaveRepository? _internalAdminLeaveRepo;
 
-  AdminLeaveRepository get _effectiveAdminLeaveRepo =>
-      widget.adminLeaveRepo ?? (_internalAdminLeaveRepo ??= AdminLeaveRepository());
+  AttendanceController get _ctrl =>
+      widget.controller ?? AttendanceController.to;
 
   @override
   void initState() {
     super.initState();
-    _searchController.text = widget.attendanceRepo.searchQuery;
-    if (widget.adminLeaveRepo == null) {
-      _internalAdminLeaveRepo = AdminLeaveRepository();
-    }
+    _searchController.text = _ctrl.searchQuery;
   }
 
   @override
   void dispose() {
     _searchController.dispose();
-    _internalAdminLeaveRepo?.dispose();
     super.dispose();
   }
 
@@ -74,11 +65,11 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
       context: context,
       builder: (context) => AttendanceCorrectionDialog(
         initialRecord: record,
-        selectedDate: widget.attendanceRepo.selectedDate,
-        employees: widget.employeeRepo.employees,
+        selectedDate: _ctrl.selectedDate,
+        employees: _ctrl.employees.toList(),
         onSave: (corrected) async {
           try {
-            await widget.attendanceRepo.saveAttendanceCorrection(corrected);
+            await _ctrl.saveAttendanceCorrection(corrected);
             messenger.showSnackBar(
               SnackBar(
                 backgroundColor: AppColors.primary,
@@ -108,14 +99,14 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     DailyAttendanceRecordDialog.show(
       context,
       record: record,
-      selectedDate: widget.attendanceRepo.selectedDate,
-      repository: widget.attendanceRepo,
+      selectedDate: _ctrl.selectedDate,
+      repository: _ctrl,
       onFullCorrectionPressed: () => _openCorrectionDialog(record),
     );
   }
 
   Future<void> _pickCustomDate(BuildContext context) async {
-    final repo = widget.attendanceRepo;
+    final repo = _ctrl;
     final picked = await showDatePicker(
       context: context,
       initialDate: repo.selectedDate,
@@ -148,7 +139,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   }
 
   Future<void> _exportCsv(BuildContext context) async {
-    final repo = widget.attendanceRepo;
+    final repo = _ctrl;
     final messenger = ScaffoldMessenger.of(context);
     final records = repo.filteredTodayRecords.isNotEmpty
         ? repo.filteredTodayRecords
@@ -251,7 +242,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     BuildContext context, {
     bool directDownload = false,
   }) async {
-    final repo = widget.attendanceRepo;
+    final repo = _ctrl;
     final messenger = ScaffoldMessenger.of(context);
     final records = repo.filteredTodayRecords.isNotEmpty
         ? repo.filteredTodayRecords
@@ -367,7 +358,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     BuildContext context, {
     required String monthYear,
   }) async {
-    final repo = widget.attendanceRepo;
+    final repo = _ctrl;
     final messenger = ScaffoldMessenger.of(context);
 
     try {
@@ -394,7 +385,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
         ),
       );
 
-      var records = await repo.getRecordsForMonth(monthYear);
+      var records = repo.getRecordsForMonth(monthYear);
 
       // Apply employee filter if an individual employee is selected
       if (repo.selectedEmployeeId != null && repo.selectedEmployeeId != 'all') {
@@ -483,7 +474,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     required String monthYear,
     bool directDownload = false,
   }) async {
-    final repo = widget.attendanceRepo;
+    final repo = _ctrl;
     final messenger = ScaffoldMessenger.of(context);
 
     try {
@@ -510,7 +501,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
         ),
       );
 
-      var records = await repo.getRecordsForMonth(monthYear);
+      var records = repo.getRecordsForMonth(monthYear);
 
       // Apply employee filter if an individual employee is selected
       if (repo.selectedEmployeeId != null && repo.selectedEmployeeId != 'all') {
@@ -713,7 +704,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
 
   void _showExportOptionsDialog(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final repo = widget.attendanceRepo;
+    final repo = _ctrl;
     final currentMonth = DateFormat('MMMM yyyy').format(DateTime.now());
 
     // Generate list of available months (last 12 months)
@@ -1211,12 +1202,10 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     final screenType = ResponsiveBreakpoints.getScreenType(context);
     final isMobile = screenType == ScreenType.mobile;
     final isTablet = screenType == ScreenType.tablet;
-    final repo = widget.attendanceRepo;
+    final repo = _ctrl;
 
-    return ListenableBuilder(
-      listenable: Listenable.merge([repo, _effectiveAdminLeaveRepo]),
-      builder: (context, _) {
-        if (repo.isLoading && repo.allRecords.isEmpty) {
+    return Obx(() {
+        if (repo.isLoading.value && repo.allRecords.isEmpty) {
           return const AttendanceSkeleton();
         }
 
@@ -1251,12 +1240,12 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                   selectedDate: repo.selectedDate,
                   onDateSelected: repo.selectDate,
                   repository: repo,
-                  adminLeaveRepo: _effectiveAdminLeaveRepo,
+                  adminLeaveRepo: _ctrl,
                   currentUser: widget.currentUser,
                   onManageLeavesPressed: () {
                     AdminLeaveDialog.show(
                       context,
-                      adminLeaveRepo: _effectiveAdminLeaveRepo,
+                      adminLeaveRepo: _ctrl,
                       initialDates: [repo.selectedDate],
                       currentUser: widget.currentUser,
                     );
@@ -1277,12 +1266,12 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                         selectedDate: repo.selectedDate,
                         onDateSelected: repo.selectDate,
                         repository: repo,
-                        adminLeaveRepo: _effectiveAdminLeaveRepo,
+                        adminLeaveRepo: _ctrl,
                         currentUser: widget.currentUser,
                         onManageLeavesPressed: () {
                           AdminLeaveDialog.show(
                             context,
-                            adminLeaveRepo: _effectiveAdminLeaveRepo,
+                            adminLeaveRepo: _ctrl,
                             initialDates: [repo.selectedDate],
                             currentUser: widget.currentUser,
                           );
@@ -1318,21 +1307,28 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                 isMobile,
                 isTablet,
               ),
+
+              // 5. Monthly Employee Salary Calculator (visible when an employee is selected)
+              if (repo.selectedEmployeeId != null &&
+                  repo.selectedEmployeeId != 'all' &&
+                  Get.isRegistered<SalaryController>()) ...[
+                SizedBox(height: isMobile ? 12 : 16),
+                MonthlySalaryWidget(controller: SalaryController.to),
+              ],
             ],
           ),
         );
-      },
-    );
+    });
   }
 
   Widget _buildActiveAdminLeaveBanner(
     BuildContext context,
-    AttendanceRepository repo,
+    AttendanceController repo,
     bool isDark,
     bool isMobile,
   ) {
     final dateKey = DateFormat('yyyy-MM-dd').format(repo.selectedDate);
-    final activeLeave = _effectiveAdminLeaveRepo.getLeaveForDate(dateKey) ??
+    final activeLeave = _ctrl.getLeaveForDate(dateKey) ??
         repo.findAdminLeaveForDate(dateKey);
 
     if (activeLeave == null) return const SizedBox.shrink();
@@ -1417,11 +1413,11 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                 icon: const Icon(Icons.info_outline, size: 14),
                 label: const Text('View'),
                 onPressed: () {
-                  final resolvedLeave = _effectiveAdminLeaveRepo.getLeaveForDate(dateKey) ?? activeLeave;
+                  final resolvedLeave = _ctrl.getLeaveForDate(dateKey) ?? activeLeave;
                   AdminLeaveDetailDialog.show(
                     context,
                     leave: resolvedLeave,
-                    adminLeaveRepo: _effectiveAdminLeaveRepo,
+                    adminLeaveRepo: _ctrl,
                     currentUser: widget.currentUser,
                   );
                 },
@@ -1476,7 +1472,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   }
 
   Widget _buildTopControls(BuildContext context, bool isDark, bool isMobile) {
-    final repo = widget.attendanceRepo;
+    final repo = _ctrl;
     final now = FirestoreService.nowIst;
     final isTodaySelected =
         repo.selectedDate.year == now.year &&
@@ -1485,7 +1481,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     final isAllUsers =
         repo.selectedEmployeeId == null || repo.selectedEmployeeId == 'all';
 
-    final eligibleEmployees = widget.employeeRepo.employees
+    final eligibleEmployees = _ctrl.employees
         .where((e) => !e.isAdmin && e.isEmployee)
         .toList();
 
@@ -1627,7 +1623,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
 
     final exportBtn = ActionButton(
       icon: Icons.file_download_outlined,
-      text: 'Export (CSV / PDF)',
+      text: isMobile ? 'Export' : 'Export (CSV / PDF)',
       variant: ButtonVariant.secondary,
       onPressed: () => _showExportOptionsDialog(context),
     );
@@ -1782,7 +1778,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   ) {
     final cardBg = isDark ? AppColors.darkCard : AppColors.lightCard;
     final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final repo = widget.attendanceRepo;
+    final repo = _ctrl;
 
     // Filters and Search Bar
     final filterBar = Column(
@@ -2155,7 +2151,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   }
 
   Widget _statusFilterChip(String label, int count, bool isDark) {
-    final repo = widget.attendanceRepo;
+    final repo = _ctrl;
     final isSelected =
         repo.selectedStatusFilter.toLowerCase() == label.toLowerCase();
 
@@ -2242,7 +2238,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   }
 
   Widget _buildEmptyState(String dateStr, bool isDark) {
-    final repo = widget.attendanceRepo;
+    final repo = _ctrl;
     final nowIst = FirestoreService.nowIst;
     final todayMidnight = DateTime(nowIst.year, nowIst.month, nowIst.day);
     final selMidnight = DateTime(repo.selectedDate.year, repo.selectedDate.month, repo.selectedDate.day);
@@ -2330,7 +2326,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     bool isDark,
   ) {
     final border = isDark ? const Color(0xFF1F2D42) : const Color(0xFFE2E8F0);
-    final repo = widget.attendanceRepo;
+    final repo = _ctrl;
 
     return Table(
       columnWidths: const {

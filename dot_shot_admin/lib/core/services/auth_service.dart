@@ -3,28 +3,39 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:get/get.dart';
 import '../constants/app_constants.dart';
+import '../exceptions/app_exception.dart';
 import '../../models/user_model.dart';
-import 'firestore_service.dart';
+import 'logger_service.dart';
 import 'notification_service.dart';
 
-class AuthService extends ChangeNotifier {
+/// Hardened GetX authentication service managing Firebase Auth state, role-based
+/// admin/manager verification, and live profile synchronization.
+///
+/// Security guarantees:
+/// - No offline mock login bypass when Firebase is uninitialized.
+/// - No email-substring auto-provisioning of admin profiles.
+/// - Public admin self-signup is disabled (invite-only / authorized provisioning).
+/// - Missing or non-privileged Firestore roles fail closed (access denied).
+/// - Password changes require re-authentication with the current password.
+class AuthService extends GetxService {
   final FirebaseAuth? _auth;
   final FirebaseFirestore? _firestore;
 
   StreamSubscription<User?>? _authSubscription;
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _userDocSubscription;
-  UserModel? _currentUser;
-  bool _isAuthenticated = false;
-  bool _isInitialized = false;
-  bool _isLoading = false;
-  String? _errorMessage;
+
+  final Rxn<UserModel> currentUserRx = Rxn<UserModel>();
+  final RxBool isAuthenticatedRx = false.obs;
+  final RxBool isInitializedRx = false.obs;
+  final RxBool isLoadingRx = false.obs;
+  final RxnString errorMessageRx = RxnString();
 
   AuthService({
     FirebaseAuth? auth,
     FirebaseFirestore? firestore,
-    bool initialAuthenticated = false,
   })  : _auth = auth ?? (Firebase.apps.isNotEmpty ? FirebaseAuth.instance : null),
         _firestore = firestore ?? (Firebase.apps.isNotEmpty ? FirebaseFirestore.instance : null) {
     _initAuthListener();
@@ -36,66 +47,72 @@ class AuthService extends ChangeNotifier {
   })  : _auth = auth ?? (Firebase.apps.isNotEmpty ? FirebaseAuth.instance : null),
         _firestore = firestore ?? (Firebase.apps.isNotEmpty ? FirebaseFirestore.instance : null);
 
+  /// Creates an initialized, unauthenticated AuthService for isolated tests.
+  @visibleForTesting
   factory AuthService.unauthenticated() {
     final service = AuthService._internal();
-    service._isInitialized = true;
-    service._isAuthenticated = false;
-    service._currentUser = null;
+    service.isInitializedRx.value = true;
+    service.isAuthenticatedRx.value = false;
+    service.currentUserRx.value = null;
     return service;
   }
 
-  factory AuthService.authenticated({UserModel? user}) {
+  /// Creates an initialized, authenticated AuthService for isolated tests.
+  @visibleForTesting
+  factory AuthService.authenticated({required UserModel user}) {
     final service = AuthService._internal();
-    service._isInitialized = true;
-    service._isAuthenticated = true;
-    service._currentUser = user ?? UserModel.defaultAdmin;
+    service.isInitializedRx.value = true;
+    service.isAuthenticatedRx.value = true;
+    service.currentUserRx.value = user;
     return service;
   }
 
-  UserModel? get currentUser => _currentUser;
-  bool get isAuthenticated => _isAuthenticated && _currentUser != null;
-  bool get isInitialized => _isInitialized;
-  bool get isLoading => _isLoading;
-  String? get errorMessage => _errorMessage;
-  bool get isAdmin => _currentUser?.isAdmin ?? false;
-  bool get isManager => _currentUser?.isManager ?? false;
+  static AuthService get to => Get.find<AuthService>();
+
+  UserModel? get currentUser => currentUserRx.value;
+  bool get isAuthenticated => isAuthenticatedRx.value && currentUserRx.value != null;
+  bool get isInitialized => isInitializedRx.value;
+  bool get isLoading => isLoadingRx.value;
+  String? get errorMessage => errorMessageRx.value;
+  bool get isAdmin => currentUserRx.value?.isAdmin ?? false;
+  bool get isManager => currentUserRx.value?.isManager ?? false;
 
   void _initAuthListener() {
     final auth = _auth;
     if (Firebase.apps.isEmpty || auth == null) {
-      _isInitialized = true;
-      notifyListeners();
+      isInitializedRx.value = true;
       return;
     }
 
-    _authSubscription = auth.authStateChanges().listen((User? user) async {
-      if (user == null) {
-        _userDocSubscription?.cancel();
-        _userDocSubscription = null;
-        _currentUser = null;
-        _isAuthenticated = false;
-        _isInitialized = true;
-        notifyListeners();
-      } else {
-        await _loadUserProfile(user.uid, user);
-      }
-    }, onError: (err) {
-      debugPrint('[AuthService] Auth state error: $err');
-      _currentUser = null;
-      _isAuthenticated = false;
-      _isInitialized = true;
-      notifyListeners();
-    });
+    _authSubscription = auth.authStateChanges().listen(
+      (User? user) async {
+        if (user == null) {
+          await _userDocSubscription?.cancel();
+          _userDocSubscription = null;
+          currentUserRx.value = null;
+          isAuthenticatedRx.value = false;
+          isInitializedRx.value = true;
+        } else {
+          await _loadUserProfile(user.uid);
+        }
+      },
+      onError: (err) {
+        LoggerService.error('AuthService', 'Auth state stream error', err);
+        currentUserRx.value = null;
+        isAuthenticatedRx.value = false;
+        isInitializedRx.value = true;
+      },
+    );
   }
 
-  Future<void> _loadUserProfile(String uid, User user) async {
+  Future<void> _loadUserProfile(String uid) async {
     final fs = _firestore;
     final auth = _auth;
     if (fs == null) {
-      _currentUser = UserModel.defaultAdmin;
-      _isAuthenticated = true;
-      _isInitialized = true;
-      notifyListeners();
+      currentUserRx.value = null;
+      isAuthenticatedRx.value = false;
+      errorMessageRx.value = 'Firebase is not initialized. Unable to verify account.';
+      isInitializedRx.value = true;
       return;
     }
 
@@ -103,82 +120,54 @@ class AuthService extends ChangeNotifier {
       final doc = await fs.collection(AppConstants.colUsers).doc(uid).get();
 
       if (!doc.exists) {
-        // Check if there is an existing admin email or fallback profile
-        final String role = (user.email != null && user.email!.toLowerCase().contains('admin'))
-            ? AppConstants.roleAdmin
-            : AppConstants.roleEmployee;
-
-        if (role != AppConstants.roleAdmin && role != AppConstants.roleManager) {
-          debugPrint('[AuthService] Denying access: User $uid does not have an admin profile doc.');
-          await auth?.signOut();
-          _currentUser = null;
-          _isAuthenticated = false;
-          _errorMessage = 'Access Denied: Your account does not have administrative privileges.';
-          _isInitialized = true;
-          notifyListeners();
-          return;
-        }
-
-        // Provision initial admin profile if authorized
-        final initialAdmin = UserModel(
-          id: uid,
-          name: user.displayName ?? 'Administrator',
-          email: user.email ?? '',
-          phoneNumber: user.phoneNumber ?? '',
-          employeeId: 'ADM-${uid.substring(0, uid.length >= 6 ? 6 : uid.length).toUpperCase()}',
-          department: 'Administration',
-          designation: 'Super Admin',
-          joiningDate: FirestoreService.formatDateKey(DateTime.now()),
-          initials: UserModel.generateInitials(user.displayName ?? 'Admin'),
-          role: AppConstants.roleAdmin,
-          createdAt: DateTime.now(),
+        LoggerService.warn(
+          'AuthService',
+          'Denied access: profile doc missing for ${LoggerService.redact(uid)}.',
         );
-
-        await fs.collection(AppConstants.colUsers).doc(uid).set(initialAdmin.toFirestore());
-        _currentUser = initialAdmin;
-        _isAuthenticated = true;
-        _isInitialized = true;
-        notifyListeners();
+        await auth?.signOut();
+        currentUserRx.value = null;
+        isAuthenticatedRx.value = false;
+        errorMessageRx.value =
+            'Access Denied: No authorized administrator profile exists for this account.';
+        isInitializedRx.value = true;
         return;
       }
 
       final profile = UserModel.fromFirestore(doc);
 
-      // Validate administrative role: 'admin' or 'manager' allowed, 'employee' strictly blocked!
+      // Fail-closed role validation: only 'admin' or 'manager' may enter.
       if (!profile.hasAdminAccess) {
-        debugPrint('[AuthService] Access Denied: User ${profile.email} has role "${profile.role}". Blocking access.');
+        LoggerService.warn(
+          'AuthService',
+          'Denied access for role "${profile.role}".',
+        );
         await auth?.signOut();
-        _currentUser = null;
-        _isAuthenticated = false;
-        _errorMessage = 'Access Denied: Employee accounts cannot access the DotShot Admin Panel.';
-        _isInitialized = true;
-        notifyListeners();
+        currentUserRx.value = null;
+        isAuthenticatedRx.value = false;
+        errorMessageRx.value =
+            'Access Denied: Employee accounts cannot access the DotShot Admin Panel.';
+        isInitializedRx.value = true;
         return;
       }
 
-      _currentUser = profile;
-      _isAuthenticated = true;
-      _isInitialized = true;
-      _errorMessage = null;
-      notifyListeners();
+      currentUserRx.value = profile;
+      isAuthenticatedRx.value = true;
+      errorMessageRx.value = null;
+      isInitializedRx.value = true;
 
-      // Start real-time Firestore listener to sync profile & image changes across devices
       _startUserDocListener(uid);
-
-      // Automatically sync admin device FCM token with the authenticated UID
       AdminNotificationService().syncTokenWithUser(uid);
     } catch (e) {
-      debugPrint('[AuthService] Error loading user profile: $e');
-      _currentUser = null;
-      _isAuthenticated = false;
-      _isInitialized = true;
-      _errorMessage = 'Error loading user profile: $e';
-      notifyListeners();
+      LoggerService.error('AuthService', 'Error loading user profile', e);
+      currentUserRx.value = null;
+      isAuthenticatedRx.value = false;
+      errorMessageRx.value = 'Unable to verify your account profile. Please try again.';
+      isInitializedRx.value = true;
     }
   }
 
-  /// Listen to the active user's Firestore document in real-time.
-  /// Ensures photo/profile changes from mobile appear on desktop and vice versa immediately.
+  /// Listen to the active admin's Firestore profile in real-time.
+  /// Signs out immediately if admin/manager privileges are revoked server-side.
   void _startUserDocListener(String uid) {
     _userDocSubscription?.cancel();
     final fs = _firestore;
@@ -189,55 +178,50 @@ class AuthService extends ChangeNotifier {
         .doc(uid)
         .snapshots()
         .listen(
-      (doc) {
-        if (!doc.exists) return;
-        try {
-          final profile = UserModel.fromFirestore(doc);
-          if (profile.hasAdminAccess) {
-            final oldPhoto = _currentUser?.avatarPath;
-            _currentUser = profile;
-            _isAuthenticated = true;
-            if (oldPhoto != profile.avatarPath) {
-              debugPrint('[AuthService] Real-time profile image synchronized: ${profile.avatarPath}');
+          (doc) async {
+            if (!doc.exists) {
+              LoggerService.warn('AuthService', 'Active admin profile removed. Signing out.');
+              await logout();
+              return;
             }
-            notifyListeners();
-          }
-        } catch (e) {
-          debugPrint('[AuthService] Error in user doc snapshot listener: $e');
-        }
-      },
-      onError: (err) {
-        debugPrint('[AuthService] User doc snapshot error: $err');
-      },
-    );
+            try {
+              final profile = UserModel.fromFirestore(doc);
+              if (!profile.hasAdminAccess) {
+                LoggerService.warn('AuthService', 'Admin access revoked. Signing out.');
+                await logout();
+                errorMessageRx.value =
+                    'Your administrative privileges have been revoked.';
+                return;
+              }
+              currentUserRx.value = profile;
+              isAuthenticatedRx.value = true;
+            } catch (e) {
+              LoggerService.error('AuthService', 'Error parsing live user profile', e);
+            }
+          },
+          onError: (err) {
+            LoggerService.error('AuthService', 'User doc snapshot error', err);
+          },
+        );
   }
 
-  /// Real Firebase Authentication Login
+  /// Authenticate via Firebase Auth and verify admin/manager role in Firestore.
   Future<bool> login({
     required String email,
     required String password,
     bool rememberMe = true,
   }) async {
-    _isLoading = true;
-    _errorMessage = null;
-    notifyListeners();
+    isLoadingRx.value = true;
+    errorMessageRx.value = null;
 
     final normalizedEmail = email.trim().toLowerCase();
-
     final auth = _auth;
     final fs = _firestore;
+
     if (Firebase.apps.isEmpty || auth == null || fs == null) {
-      // Test / offline fallback login
-      if (normalizedEmail.contains('admin') || normalizedEmail.contains('dotshot')) {
-        _currentUser = UserModel.defaultAdmin.copyWith(email: normalizedEmail);
-        _isAuthenticated = true;
-        _isLoading = false;
-        notifyListeners();
-        return true;
-      }
-      _isLoading = false;
-      _errorMessage = 'Invalid email or password.';
-      notifyListeners();
+      isLoadingRx.value = false;
+      errorMessageRx.value =
+          'Authentication service is unavailable. Please check your configuration and connection.';
       return false;
     }
 
@@ -249,93 +233,48 @@ class AuthService extends ChangeNotifier {
 
       final user = credential.user;
       if (user == null) {
-        throw Exception('Authentication failed. No user record returned.');
+        throw AppException.unauthenticated('Authentication failed. No user record returned.');
       }
 
-      // Verify Firestore profile & role
       final doc = await fs.collection(AppConstants.colUsers).doc(user.uid).get();
-
       if (!doc.exists) {
-        // If account has admin email, auto-seed admin profile
-        if (normalizedEmail.contains('admin')) {
-          final newAdmin = UserModel(
-            id: user.uid,
-            name: user.displayName?.trim().isNotEmpty == true ? user.displayName!.trim() : 'Administrator',
-            email: normalizedEmail,
-            phoneNumber: '',
-            employeeId: 'ADM-${user.uid.substring(0, user.uid.length >= 6 ? 6 : user.uid.length).toUpperCase()}',
-            department: 'Administration',
-            designation: 'Super Admin',
-            joiningDate: FirestoreService.formatDateKey(DateTime.now()),
-            initials: 'AD',
-            role: AppConstants.roleAdmin,
-            createdAt: DateTime.now(),
-          );
-          await fs.collection(AppConstants.colUsers).doc(user.uid).set(newAdmin.toFirestore());
-          _currentUser = newAdmin;
-          _isAuthenticated = true;
-          _isLoading = false;
-          notifyListeners();
-          return true;
-        }
-
         await auth.signOut();
-        throw Exception('Access Denied: No administrator profile found for this account.');
+        throw AppException.permissionDenied(
+          'Access Denied: No authorized administrator profile found for this account.',
+        );
       }
 
       final profile = UserModel.fromFirestore(doc);
       if (!profile.hasAdminAccess) {
         await auth.signOut();
-        throw Exception('Access Denied: Your account role (${profile.role}) does not have admin privileges.');
+        throw AppException.permissionDenied(
+          'Access Denied: Your account role does not have admin privileges.',
+        );
       }
 
-      _currentUser = profile;
-      _isAuthenticated = true;
-      _isLoading = false;
-      notifyListeners();
-
-      // Start real-time Firestore listener to sync profile changes across devices
+      currentUserRx.value = profile;
+      isAuthenticatedRx.value = true;
+      isLoadingRx.value = false;
       _startUserDocListener(user.uid);
       return true;
     } on FirebaseAuthException catch (e) {
-      _isLoading = false;
-      String friendlyMessage = 'Authentication failed.';
-      switch (e.code) {
-        case 'user-not-found':
-          friendlyMessage = 'No account found with this email.';
-          break;
-        case 'wrong-password':
-        case 'invalid-credential':
-          friendlyMessage = 'Incorrect password. Please try again.';
-          break;
-        case 'user-disabled':
-          friendlyMessage = 'This account has been disabled. Contact system administrator.';
-          break;
-        case 'too-many-requests':
-          friendlyMessage = 'Too many failed login attempts. Please try again later.';
-          break;
-        case 'network-request-failed':
-          friendlyMessage = 'Network error. Please check your internet connection.';
-          break;
-        case 'invalid-email':
-          friendlyMessage = 'Please enter a valid email address.';
-          break;
-        default:
-          friendlyMessage = e.message ?? 'Login failed. (${e.code})';
-      }
-      _errorMessage = friendlyMessage;
-      notifyListeners();
+      isLoadingRx.value = false;
+      errorMessageRx.value = _mapAuthException(e);
+      return false;
+    } on AppException catch (e) {
+      isLoadingRx.value = false;
+      errorMessageRx.value = e.message;
       return false;
     } catch (e) {
-      _isLoading = false;
-      final cleanMsg = e.toString().replaceFirst('Exception: ', '');
-      _errorMessage = cleanMsg;
-      notifyListeners();
+      LoggerService.error('AuthService', 'Unexpected login error', e);
+      isLoadingRx.value = false;
+      errorMessageRx.value = 'Login failed. Please try again.';
       return false;
     }
   }
 
-  /// Sign up alias for registerAdmin
+  /// Public admin self-signup is intentionally disabled.
+  /// Admin and manager accounts must be provisioned by an authorized operator.
   Future<bool> signUp({
     required String name,
     required String email,
@@ -343,18 +282,20 @@ class AuthService extends ChangeNotifier {
     required String phoneNumber,
     String? department,
     String? designation,
-    String role = AppConstants.roleAdmin,
-  }) => registerAdmin(
-    name: name,
-    email: email,
-    password: password,
-    phoneNumber: phoneNumber,
-    department: department,
-    designation: designation,
-    role: role,
-  );
+    String role = AppConstants.roleEmployee,
+  }) =>
+      registerAdmin(
+        name: name,
+        email: email,
+        password: password,
+        phoneNumber: phoneNumber,
+        department: department,
+        designation: designation,
+        role: role,
+      );
 
-  /// Create a new Admin/Manager account in Firebase Auth & Firestore
+  /// Always throws [AppException.featureDisabled] because public admin
+  /// self-registration is disabled for security.
   Future<bool> registerAdmin({
     required String name,
     required String email,
@@ -362,188 +303,113 @@ class AuthService extends ChangeNotifier {
     required String phoneNumber,
     String? department,
     String? designation,
-    String role = AppConstants.roleAdmin,
+    String role = AppConstants.roleEmployee,
   }) async {
-    _isLoading = true;
-    _errorMessage = null;
-    notifyListeners();
-
-    final normalizedEmail = email.trim().toLowerCase();
-    final auth = _auth;
-    final fs = _firestore;
-
-    if (Firebase.apps.isEmpty || auth == null || fs == null) {
-      final newAdmin = UserModel(
-        id: 'mock_admin_${DateTime.now().millisecondsSinceEpoch}',
-        name: name.trim(),
-        email: normalizedEmail,
-        phoneNumber: phoneNumber.trim(),
-        employeeId: 'ADM-001',
-        department: department?.trim().isNotEmpty == true ? department!.trim() : 'Administration',
-        designation: designation?.trim().isNotEmpty == true ? designation!.trim() : 'Admin Manager',
-        joiningDate: FirestoreService.formatDateKey(DateTime.now()),
-        initials: UserModel.generateInitials(name),
-        role: role,
-        createdAt: DateTime.now(),
-      );
-      _currentUser = newAdmin;
-      _isAuthenticated = true;
-      _isLoading = false;
-      notifyListeners();
-      return true;
-    }
-
-    try {
-      final credential = await auth.createUserWithEmailAndPassword(
-        email: normalizedEmail,
-        password: password.trim(),
-      );
-
-      final user = credential.user;
-      if (user == null) {
-        throw Exception('Failed to create account.');
-      }
-
-      await user.updateDisplayName(name.trim());
-
-      final newAdmin = UserModel(
-        id: user.uid,
-        name: name.trim(),
-        email: normalizedEmail,
-        phoneNumber: phoneNumber.trim(),
-        employeeId: 'ADM-${user.uid.substring(0, user.uid.length >= 6 ? 6 : user.uid.length).toUpperCase()}',
-        department: department?.trim().isNotEmpty == true ? department!.trim() : 'Administration',
-        designation: designation?.trim().isNotEmpty == true ? designation!.trim() : 'Admin Manager',
-        joiningDate: FirestoreService.formatDateKey(DateTime.now()),
-        initials: UserModel.generateInitials(name),
-        role: role,
-        createdAt: DateTime.now(),
-      );
-
-      await fs.collection(AppConstants.colUsers).doc(user.uid).set(newAdmin.toFirestore());
-
-      _currentUser = newAdmin;
-      _isAuthenticated = true;
-      _isLoading = false;
-      notifyListeners();
-      return true;
-    } on FirebaseAuthException catch (e) {
-      _isLoading = false;
-      String msg = e.message ?? 'Registration failed.';
-      if (e.code == 'email-already-in-use') {
-        msg = 'An account with this email address already exists. Please sign in.';
-      } else if (e.code == 'weak-password') {
-        msg = 'The password provided is too weak. Please use at least 6 characters.';
-      }
-      _errorMessage = msg;
-      notifyListeners();
-      throw Exception(msg);
-    } catch (e) {
-      _isLoading = false;
-      final cleanMsg = e.toString().replaceFirst('Exception: ', '');
-      _errorMessage = cleanMsg;
-      notifyListeners();
-      rethrow;
-    }
+    const message =
+        'Self-registration is disabled. Administrator accounts are invite-only and must be provisioned by an authorized owner.';
+    errorMessageRx.value = message;
+    throw AppException.featureDisabled(message);
   }
 
-  /// Send password reset link to user's registered email
-  Future<bool> resetPassword(String email, [String? optionalNewPassword]) async {
-    _isLoading = true;
-    _errorMessage = null;
-    notifyListeners();
+  /// Send a Firebase password reset link to the user's registered email address.
+  Future<bool> resetPassword(String email) async {
+    isLoadingRx.value = true;
+    errorMessageRx.value = null;
 
     final normalizedEmail = email.trim().toLowerCase();
     final auth = _auth;
 
     if (Firebase.apps.isEmpty || auth == null) {
-      if (normalizedEmail.contains('unknown') || !normalizedEmail.contains('@')) {
-        _isLoading = false;
-        _errorMessage = 'No account found with email: $normalizedEmail';
-        notifyListeners();
-        throw Exception('No account found with email: $normalizedEmail');
-      }
-      _isLoading = false;
-      notifyListeners();
-      return true;
+      isLoadingRx.value = false;
+      final msg = 'Password reset service is unavailable. Please check your connection.';
+      errorMessageRx.value = msg;
+      throw AppException.network(msg);
     }
 
     try {
       await auth.sendPasswordResetEmail(email: normalizedEmail);
-      _isLoading = false;
-      notifyListeners();
+      isLoadingRx.value = false;
       return true;
     } on FirebaseAuthException catch (e) {
-      _isLoading = false;
-      final msg = e.message ?? 'Failed to send password reset email.';
-      _errorMessage = msg;
-      notifyListeners();
-      throw Exception(msg);
+      isLoadingRx.value = false;
+      final msg = _mapAuthException(e);
+      errorMessageRx.value = msg;
+      throw AppException(code: e.code, message: msg, cause: e);
     } catch (e) {
-      _isLoading = false;
-      final msg = e.toString().replaceFirst('Exception: ', '');
-      _errorMessage = msg;
-      notifyListeners();
-      rethrow;
+      isLoadingRx.value = false;
+      final msg = 'Failed to send password reset email. Please try again.';
+      errorMessageRx.value = msg;
+      throw AppException.unknown(msg, cause: e);
     }
   }
 
-  /// Change active administrator password
-  Future<void> changePassword(String newPassword) async {
+  /// Re-authenticates the active administrator and updates their password.
+  Future<void> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
     final user = _auth?.currentUser;
-    if (user == null) {
-      throw Exception('No active authenticated session.');
+    if (user == null || user.email == null || user.email!.isEmpty) {
+      throw AppException.unauthenticated();
     }
-    await user.updatePassword(newPassword.trim());
+
+    final trimmedNew = newPassword.trim();
+    if (trimmedNew.length < 8) {
+      throw AppException.validation('New password must be at least 8 characters long.');
+    }
+
+    try {
+      final credential = EmailAuthProvider.credential(
+        email: user.email!,
+        password: currentPassword.trim(),
+      );
+      await user.reauthenticateWithCredential(credential);
+      await user.updatePassword(trimmedNew);
+    } on FirebaseAuthException catch (e) {
+      throw AppException(code: e.code, message: _mapAuthException(e), cause: e);
+    }
   }
 
-  /// Update administrator profile in Firestore
+  /// Update administrator profile fields in Firestore (never elevates `role`).
   Future<void> updateProfile(UserModel updatedUser) async {
     final fs = _firestore;
+    final activeRole = currentUserRx.value?.role ?? updatedUser.role;
+    final safeUser = updatedUser.copyWith(role: activeRole);
+
     if (Firebase.apps.isEmpty || fs == null) {
-      _currentUser = updatedUser;
-      notifyListeners();
-      return;
+      throw AppException.network('Unable to save profile while offline.');
     }
 
     try {
+      final payload = safeUser.toFirestore()..remove('role');
       await fs
           .collection(AppConstants.colUsers)
-          .doc(updatedUser.id)
-          .set(updatedUser.toFirestore(), SetOptions(merge: true));
+          .doc(safeUser.id)
+          .set(payload, SetOptions(merge: true));
 
-      _currentUser = updatedUser;
-      notifyListeners();
+      currentUserRx.value = safeUser;
     } catch (e) {
-      debugPrint('[AuthService] Error updating profile: $e');
+      LoggerService.error('AuthService', 'Error updating profile', e);
       rethrow;
     }
   }
 
-  /// Logout from Firebase Authentication.
-  /// Removes the device FCM token from Firestore so this device stops receiving
-  /// notifications for the logged-out admin account.
+  /// Logout from Firebase Authentication and remove this device's FCM token.
   Future<void> logout() async {
     try {
-      _userDocSubscription?.cancel();
+      await _userDocSubscription?.cancel();
       _userDocSubscription = null;
-
-      // Remove FCM token from Firestore before signing out
       await _removeDeviceFcmToken();
-
       await _auth?.signOut();
     } catch (e) {
-      debugPrint('[AuthService] Sign out error: $e');
+      LoggerService.error('AuthService', 'Sign out error', e);
     } finally {
-      _currentUser = null;
-      _isAuthenticated = false;
-      _errorMessage = null;
-      notifyListeners();
+      currentUserRx.value = null;
+      isAuthenticatedRx.value = false;
+      errorMessageRx.value = null;
     }
   }
 
-  /// Removes the current device FCM token from all Firestore token collections
-  /// and invalidates the FCM registration so this device stops receiving pushes.
   Future<void> _removeDeviceFcmToken() async {
     try {
       final notifService = AdminNotificationService();
@@ -554,14 +420,12 @@ class AuthService extends ChangeNotifier {
       if (token != null && token.isNotEmpty && fs != null) {
         final tokenId = token.replaceAll('/', '_').replaceAll(':', '_');
 
-        // Remove from admin_tokens
         await fs
             .collection(AppConstants.colAdminTokens)
             .doc(tokenId)
             .delete()
             .catchError((_) {});
 
-        // Remove from admin_users/{uid}/fcm_tokens
         if (uid != null && uid.isNotEmpty) {
           await fs
               .collection(AppConstants.colAdminUsers)
@@ -571,7 +435,6 @@ class AuthService extends ChangeNotifier {
               .delete()
               .catchError((_) {});
 
-          // Remove from users/{uid}/fcm_tokens
           await fs
               .collection(AppConstants.colUsers)
               .doc(uid)
@@ -580,31 +443,55 @@ class AuthService extends ChangeNotifier {
               .delete()
               .catchError((_) {});
 
-          // Remove token from user profile fcmTokens array
           await fs.collection(AppConstants.colUsers).doc(uid).update({
             'fcmTokens': FieldValue.arrayRemove([token]),
           }).catchError((_) {});
         }
 
-        debugPrint('[AuthService] FCM token removed from Firestore.');
+        LoggerService.info('AuthService', 'FCM token cleaned up from Firestore.');
       }
 
-      // Delete FCM registration so the device token is invalidated
-      try {
-        await FirebaseMessaging.instance.deleteToken();
-        debugPrint('[AuthService] FCM token deleted from device.');
-      } catch (e) {
-        debugPrint('[AuthService] Could not delete FCM token: $e');
+      if (Firebase.apps.isNotEmpty) {
+        try {
+          await FirebaseMessaging.instance.deleteToken();
+          LoggerService.info('AuthService', 'FCM token deleted from device.');
+        } catch (e) {
+          LoggerService.warn('AuthService', 'Could not delete FCM token', e);
+        }
       }
     } catch (e) {
-      debugPrint('[AuthService] Error removing FCM token: $e');
+      LoggerService.warn('AuthService', 'Error removing FCM token', e);
+    }
+  }
+
+  String _mapAuthException(FirebaseAuthException e) {
+    switch (e.code) {
+      case 'user-not-found':
+        return 'No account found with this email address.';
+      case 'wrong-password':
+      case 'invalid-credential':
+        return 'Incorrect email or password. Please try again.';
+      case 'user-disabled':
+        return 'This account has been disabled. Contact your administrator.';
+      case 'too-many-requests':
+        return 'Too many failed attempts. Please try again later.';
+      case 'network-request-failed':
+        return 'Network error. Please check your internet connection.';
+      case 'invalid-email':
+        return 'Please enter a valid email address.';
+      case 'requires-recent-login':
+        return 'For security, please sign out and sign back in before changing your password.';
+      case 'weak-password':
+        return 'Password is too weak. Use at least 8 characters.';
+      default:
+        return e.message ?? 'Authentication failed. Please try again.';
     }
   }
 
   @override
-  void dispose() {
+  void onClose() {
     _authSubscription?.cancel();
     _userDocSubscription?.cancel();
-    super.dispose();
+    super.onClose();
   }
 }

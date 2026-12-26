@@ -4,23 +4,23 @@ import 'package:flutter/material.dart';
 class AppColors {
   AppColors._();
 
-  // Primary Accent (Orange)
-  static const Color primary = Color(0xFFFF7A00);
-  static const Color primaryHover = Color(0xFFFF8500);
-  static const Color primaryDark = Color(0xFFE06500);
-  static const Color primaryTint = Color(0x1AFF7A00); // ~10% opacity
-  static const Color primaryBorder = Color(0x4DFF7A00); // ~30% opacity
+  // Primary Accent (Official DotShot Digital Orange)
+  static const Color primary = Color(0xFFFF6508);
+  static const Color primaryHover = Color(0xFFFF7A26);
+  static const Color primaryDark = Color(0xFFE05400);
+  static const Color primaryTint = Color(0x1AFF6508); // ~10% opacity
+  static const Color primaryBorder = Color(0x4DFF6508); // ~30% opacity
 
-  // Dark Theme Palette (Matching screenshots: very dark navy / black)
-  static const Color darkBackground = Color(0xFF0B0F19);
-  static const Color darkSidebar = Color(0xFF0D121F);
-  static const Color darkCard = Color(0xFF101726);
-  static const Color darkCardHover = Color(0xFF141D30);
-  static const Color darkBorder = Color(0xFF1E283D);
+  // Dark Theme Palette (Official DotShot Digital Tokens)
+  static const Color darkBackground = Color(0xFF090A0F);
+  static const Color darkSidebar = Color(0xFF0D0F16);
+  static const Color darkCard = Color(0xFF131620);
+  static const Color darkCardHover = Color(0xFF181C29);
+  static const Color darkBorder = Color(0xFF222738);
   static const Color darkTextPrimary = Color(0xFFF8FAFC);
   static const Color darkTextSecondary = Color(0xFF94A3B8);
   static const Color darkTextMuted = Color(0xFF64748B);
-  static const Color darkInputFill = Color(0xFF0D121F);
+  static const Color darkInputFill = Color(0xFF0D0F16);
 
   // Light Theme Palette (Clean, modern SaaS)
   static const Color lightBackground = Color(0xFFF8FAFC);
@@ -66,6 +66,6 @@ class AppColors {
   static const Color customLeaveTint = Color(0x1AA855F7);
 
   // Avatar / Tag Backgrounds
-  static const Color avatarBg = Color(0xFF1E2638);
-  static const Color avatarText = Color(0xFFFF7A00);
+  static const Color avatarBg = Color(0xFF1B1F2E);
+  static const Color avatarText = Color(0xFFFF6508);
 }

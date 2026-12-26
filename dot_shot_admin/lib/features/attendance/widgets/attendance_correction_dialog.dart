@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import '../../../app/theme/app_colors.dart';
 import '../../../app/theme/app_dimensions.dart';
 import '../../../app/theme/app_text_styles.dart';
+import '../../../core/utils/attendance_calculator.dart';
 import '../../../models/attendance_record.dart';
 import '../../../models/employee.dart';
 import '../../../widgets/common/action_button.dart';
@@ -97,35 +98,23 @@ class _AttendanceCorrectionDialogState extends State<AttendanceCorrectionDialog>
     super.dispose();
   }
 
-  DateTime? _parseTimeString(String s) {
-    final clean = s.trim().toUpperCase();
-    if (clean.isEmpty || clean == '--' || clean == '-- : --' || clean == '--:--') {
-      return null;
-    }
-    try {
-      final parsed = DateFormat('hh:mm a').parse(clean);
-      return DateTime(2026, 1, 1, parsed.hour, parsed.minute);
-    } catch (_) {
-      try {
-        final parsed = DateFormat('HH:mm').parse(clean);
-        return DateTime(2026, 1, 1, parsed.hour, parsed.minute);
-      } catch (_) {
-        return null;
-      }
-    }
+  DateTime? _parseTimeOnSelectedDate(String s) {
+    return AttendanceCalculator.parseTimeOnDate(widget.selectedDate, s);
   }
 
   void _recalculateWorkHours() {
-    final inDt = _parseTimeString(_checkInController.text);
-    final outDt = _parseTimeString(_checkOutController.text);
+    final inDt = _parseTimeOnSelectedDate(_checkInController.text);
+    final outDt = _parseTimeOnSelectedDate(_checkOutController.text);
     final breakMins = int.tryParse(_breakMinutesController.text.trim()) ?? 0;
 
     if (inDt != null && outDt != null) {
-      final totalMins = outDt.difference(inDt).inMinutes;
-      final netMins = (totalMins - breakMins).clamp(0, 1440);
-      final h = (netMins ~/ 60).toString().padLeft(2, '0');
-      final m = (netMins % 60).toString().padLeft(2, '0');
-      _workTimeController.text = '${h}h ${m}m';
+      final netMins = AttendanceCalculator.calculateDurationMinutes(
+        checkIn: inDt,
+        checkOut: outDt,
+        breakMinutes: breakMins,
+        allowOvernight: true,
+      );
+      _workTimeController.text = AttendanceCalculator.formatDuration(netMins);
     } else if (inDt != null) {
       _workTimeController.text = '00h 00m';
     }
@@ -133,7 +122,7 @@ class _AttendanceCorrectionDialogState extends State<AttendanceCorrectionDialog>
 
   Future<void> _pickTime({required bool isCheckIn}) async {
     final currentStr = isCheckIn ? _checkInController.text : _checkOutController.text;
-    final parsedDt = _parseTimeString(currentStr);
+    final parsedDt = _parseTimeOnSelectedDate(currentStr);
     final initialTime = parsedDt != null
         ? TimeOfDay(hour: parsedDt.hour, minute: parsedDt.minute)
         : (isCheckIn ? const TimeOfDay(hour: 10, minute: 30) : const TimeOfDay(hour: 19, minute: 0));
@@ -187,6 +176,8 @@ class _AttendanceCorrectionDialogState extends State<AttendanceCorrectionDialog>
 
       final checkInStr = _checkInController.text.trim();
       final checkOutStr = _checkOutController.text.trim();
+      final parsedInDt = _parseTimeOnSelectedDate(checkInStr);
+      final parsedOutDt = _parseTimeOnSelectedDate(checkOutStr);
 
       final record = (widget.initialRecord ??
               AttendanceRecord(
@@ -201,6 +192,7 @@ class _AttendanceCorrectionDialogState extends State<AttendanceCorrectionDialog>
                 checkOut: checkOutStr,
                 workTime: _workTimeController.text.trim(),
                 status: _status,
+                faceVerified: false,
               ))
           .copyWith(
         employeeId: _selectedEmployee.id,
@@ -209,12 +201,15 @@ class _AttendanceCorrectionDialogState extends State<AttendanceCorrectionDialog>
         initials: _selectedEmployee.initials,
         checkIn: checkInStr,
         checkOut: checkOutStr,
+        checkInTime: parsedInDt ?? widget.initialRecord?.checkInTime,
+        checkOutTime: parsedOutDt ?? widget.initialRecord?.checkOutTime,
         workTime: _workTimeController.text.trim(),
         status: _status,
         locationVerified: _locationVerified,
         totalBreakMinutes: breakMins,
         breakMinutes: breakMins,
-        faceVerified: true,
+        // Never fabricate biometric verification on manual admin edits.
+        faceVerified: widget.initialRecord?.faceVerified ?? false,
         updatedAt: DateTime.now(),
       );
 
@@ -398,15 +393,34 @@ class _AttendanceCorrectionDialogState extends State<AttendanceCorrectionDialog>
                   initialValue: _status,
                   dropdownColor: isDark ? AppColors.darkCard : AppColors.lightCard,
                   isExpanded: true,
-                  items: const [
-                    DropdownMenuItem(value: 'FULL DAY', child: Text('Full Day / Present')),
-                    DropdownMenuItem(value: 'HALF DAY', child: Text('Half Day')),
-                    DropdownMenuItem(value: 'Working', child: Text('Working')),
-                    DropdownMenuItem(value: 'Leave', child: Text('Leave')),
-                    DropdownMenuItem(value: 'Absent', child: Text('Absent')),
-                    DropdownMenuItem(value: 'Week Off', child: Text('Week Off')),
-                    DropdownMenuItem(value: 'On Break', child: Text('On Break')),
-                  ],
+                  items: () {
+                    final baseItems = <String, String>{
+                      'FULL DAY': 'Full Day / Present',
+                      'HALF DAY': 'Half Day',
+                      'Working': 'Working',
+                      'Leave': 'Leave',
+                      'Absent': 'Absent',
+                      'Week Off': 'Week Off',
+                      'On Break': 'On Break',
+                      'Office Leave': 'Office Leave',
+                      'Public Holiday': 'Public Holiday',
+                      'Emergency Leave': 'Emergency Leave',
+                      'Custom Leave': 'Custom Leave',
+                      'Not Checked In': 'Not Checked In',
+                      'Forgot Checkout': 'Forgot Checkout',
+                    };
+                    if (!baseItems.containsKey(_status)) {
+                      baseItems[_status] = _status;
+                    }
+                    return baseItems.entries
+                        .map(
+                          (e) => DropdownMenuItem(
+                            value: e.key,
+                            child: Text(e.value),
+                          ),
+                        )
+                        .toList();
+                  }(),
                   onChanged: (val) {
                     if (val != null) setState(() => _status = val);
                   },

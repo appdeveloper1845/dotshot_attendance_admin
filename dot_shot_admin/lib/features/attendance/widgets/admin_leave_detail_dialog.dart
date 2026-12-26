@@ -6,12 +6,12 @@ import '../../../app/theme/app_text_styles.dart';
 import '../../../core/responsive/screen_type.dart';
 import '../../../models/admin_leave.dart';
 import '../../../models/user_model.dart';
-import '../../../repositories/admin_leave_repository.dart';
+import '../controllers/attendance_controller.dart';
 import 'admin_leave_dialog.dart';
 
 class AdminLeaveDetailDialog extends StatelessWidget {
   final AdminLeave leave;
-  final AdminLeaveRepository adminLeaveRepo;
+  final AttendanceController adminLeaveRepo;
   final UserModel? currentUser;
   final VoidCallback? onUpdated;
 
@@ -26,7 +26,7 @@ class AdminLeaveDetailDialog extends StatelessWidget {
   static Future<void> show(
     BuildContext context, {
     required AdminLeave leave,
-    required AdminLeaveRepository adminLeaveRepo,
+    required AttendanceController adminLeaveRepo,
     UserModel? currentUser,
     VoidCallback? onUpdated,
   }) {

@@ -1,5 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import '../core/constants/app_constants.dart';
 import '../core/services/firestore_service.dart';
+import '../core/utils/string_utils.dart';
 
 class UserModel {
   final String id;
@@ -13,7 +15,7 @@ class UserModel {
   final String birthday;
   final String? avatarPath;
   final String initials;
-  final String role; // 'admin', 'manager', 'employee'
+  final String role; // 'admin', 'manager', 'employee' (fail-closed default: 'employee')
   final bool faceRegistered;
   final DateTime? createdAt;
   final DateTime? updatedAt;
@@ -30,7 +32,7 @@ class UserModel {
     this.birthday = 'N/A',
     this.avatarPath,
     required this.initials,
-    this.role = 'admin',
+    this.role = AppConstants.roleEmployee,
     this.faceRegistered = false,
     this.createdAt,
     this.updatedAt,
@@ -109,7 +111,23 @@ class UserModel {
     };
   }
 
-  Map<String, dynamic> toJson() => toFirestore();
+  Map<String, dynamic> toJson() => {
+        'uid': id,
+        'name': name,
+        'email': email,
+        'phoneNumber': phoneNumber,
+        'employeeId': employeeId,
+        'department': department,
+        'designation': designation,
+        'joiningDate': joiningDate,
+        'birthday': birthday,
+        'avatarPath': avatarPath,
+        'initials': initials,
+        'role': role,
+        'faceRegistered': faceRegistered,
+        'createdAt': createdAt?.toIso8601String(),
+        'updatedAt': updatedAt?.toIso8601String(),
+      };
 
   factory UserModel.fromFirestore(DocumentSnapshot<Map<String, dynamic>> doc) {
     final data = doc.data() ?? {};
@@ -117,12 +135,12 @@ class UserModel {
   }
 
   factory UserModel.fromMap(Map<String, dynamic> data, [String? docId]) {
-    final name = (data['Username'] ?? data['name'] ?? data['fullName'] ?? 'Admin').toString().trim();
+    final name = (data['Username'] ?? data['name'] ?? data['fullName'] ?? 'User').toString().trim();
     final email = (data['EmailAddress'] ?? data['email'] ?? '').toString().trim();
     final phone = (data['MobileNumber'] ?? data['phoneNumber'] ?? data['phone'] ?? '').toString().trim();
-    final empId = (data['empId'] ?? data['employeeId'] ?? 'DS-ADM-01').toString().trim();
-    final dept = (data['Department'] ?? data['department'] ?? 'Administration').toString().trim();
-    final desig = (data['Designation'] ?? data['designation'] ?? 'Super Admin').toString().trim();
+    final empId = (data['empId'] ?? data['employeeId'] ?? '').toString().trim();
+    final dept = (data['Department'] ?? data['department'] ?? 'General').toString().trim();
+    final desig = (data['Designation'] ?? data['designation'] ?? 'Staff').toString().trim();
 
     String parseDateField(dynamic val) {
       if (val == null) return 'N/A';
@@ -148,7 +166,9 @@ class UserModel {
             data['imageUrl'] ??
             data['image'])
         ?.toString();
-    final role = (data['role'] ?? 'admin').toString().toLowerCase().trim();
+    // Security: fail closed — missing or blank role NEVER grants admin access.
+    final rawRole = (data['role'] ?? AppConstants.roleEmployee).toString().toLowerCase().trim();
+    final role = rawRole.isNotEmpty ? rawRole : AppConstants.roleEmployee;
     final faceRegistered = data['faceRegistered'] == true || data['hasRegisteredFace'] == true;
 
     final createdAt = FirestoreService.parseDateTime(data['createdAt']);
@@ -160,13 +180,13 @@ class UserModel {
       email: email,
       phoneNumber: phone,
       employeeId: empId,
-      department: dept.isNotEmpty ? dept : 'Administration',
+      department: dept.isNotEmpty ? dept : 'General',
       designation: desig.isNotEmpty ? desig : 'Staff',
       joiningDate: joiningDate,
       birthday: birthday,
       avatarPath: photo,
       initials: generateInitials(name),
-      role: role.isNotEmpty ? role : 'admin',
+      role: role,
       faceRegistered: faceRegistered,
       createdAt: createdAt,
       updatedAt: updatedAt,
@@ -175,27 +195,5 @@ class UserModel {
 
   factory UserModel.fromJson(Map<String, dynamic> json) => UserModel.fromMap(json);
 
-  static const UserModel defaultAdmin = UserModel(
-    id: 'ADM-001',
-    name: 'Aditya Sharma',
-    email: 'admin@dotshot.com',
-    phoneNumber: '+91 98765 43210',
-    employeeId: 'DS-ADM-01',
-    department: 'Administration',
-    designation: 'Super Admin',
-    joiningDate: '12/01/2024',
-    birthday: '15/08/1995',
-    initials: 'AS',
-    role: 'admin',
-    faceRegistered: true,
-  );
-
-  static String generateInitials(String name) {
-    final parts = name.trim().split(RegExp(r'\s+'));
-    if (parts.isEmpty || parts[0].isEmpty) return 'DS';
-    if (parts.length == 1) {
-      return parts[0].substring(0, parts[0].length >= 2 ? 2 : 1).toUpperCase();
-    }
-    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
-  }
+  static String generateInitials(String name) => StringUtils.generateInitials(name);
 }

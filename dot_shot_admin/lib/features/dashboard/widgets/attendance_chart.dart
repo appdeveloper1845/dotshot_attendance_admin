@@ -5,24 +5,27 @@ import '../../../app/theme/app_colors.dart';
 import '../../../app/theme/app_dimensions.dart';
 import '../../../app/theme/app_text_styles.dart';
 import '../../../core/responsive/screen_type.dart';
-import '../../../repositories/attendance_repository.dart';
-import '../../../repositories/employee_repository.dart';
-import '../../../repositories/leave_repository.dart';
 import '../../../widgets/common/shimmer_loading.dart';
 
 class AttendanceChart extends StatefulWidget {
   final List<Map<String, dynamic>>? data;
-  final AttendanceRepository? attendanceRepo;
-  final EmployeeRepository? employeeRepo;
-  final LeaveRepository? leaveRepo;
+  final Map<String, int>? summary;
+  final int? totalEmployeesCount;
+  final String? selectedMonth;
+  final VoidCallback? onPreviousMonth;
+  final VoidCallback? onNextMonth;
+  final bool isLoading;
   final double? height;
 
   const AttendanceChart({
     super.key,
     this.data,
-    this.attendanceRepo,
-    this.employeeRepo,
-    this.leaveRepo,
+    this.summary,
+    this.totalEmployeesCount,
+    this.selectedMonth,
+    this.onPreviousMonth,
+    this.onNextMonth,
+    this.isLoading = false,
     this.height,
   });
 
@@ -51,7 +54,7 @@ class _AttendanceChartState extends State<AttendanceChart>
   @override
   void initState() {
     super.initState();
-    _lastMonth = widget.attendanceRepo?.selectedMonth;
+    _lastMonth = widget.selectedMonth;
 
     _entryAnimationController = AnimationController(
       vsync: this,
@@ -100,28 +103,8 @@ class _AttendanceChartState extends State<AttendanceChart>
     _currentWeekData = _fetchWeekData();
     _previousWeekData = List.from(_currentWeekData);
 
-    _attachListeners();
-
     _entryAnimationController.forward();
     _chartDrawAnimationController.forward();
-  }
-
-  void _attachListeners() {
-    widget.attendanceRepo?.addListener(_onRepoUpdated);
-    widget.employeeRepo?.addListener(_onRepoUpdated);
-    widget.leaveRepo?.addListener(_onRepoUpdated);
-  }
-
-  void _detachListeners([AttendanceChart? old]) {
-    final oldW = old ?? widget;
-    oldW.attendanceRepo?.removeListener(_onRepoUpdated);
-    oldW.employeeRepo?.removeListener(_onRepoUpdated);
-    oldW.leaveRepo?.removeListener(_onRepoUpdated);
-  }
-
-  void _onRepoUpdated() {
-    if (!mounted) return;
-    _handleDataUpdate();
   }
 
   bool _hasMeaningfulData(List<Map<String, dynamic>> data) {
@@ -150,7 +133,7 @@ class _AttendanceChartState extends State<AttendanceChart>
   }
 
   void _handleDataUpdate() {
-    final currentMonth = widget.attendanceRepo?.selectedMonth;
+    final currentMonth = widget.selectedMonth;
     final newData = _fetchWeekData();
 
     final hadZeroData = !_hasMeaningfulData(_currentWeekData);
@@ -181,29 +164,21 @@ class _AttendanceChartState extends State<AttendanceChart>
   }
 
   List<Map<String, dynamic>> _fetchWeekData() {
-    final repo = widget.attendanceRepo;
-    final selectedMonth = repo?.selectedMonth ?? DateFormat('MMMM yyyy').format(DateTime.now());
-    if (repo != null) {
-      return repo.getWeekOverviewData(selectedMonth);
+    final supplied = widget.data;
+    if (supplied != null && supplied.isNotEmpty) {
+      return supplied;
     }
-    return widget.data ?? _generateFallbackData();
+    return _generateFallbackData();
   }
 
   @override
   void didUpdateWidget(covariant AttendanceChart oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.attendanceRepo != widget.attendanceRepo ||
-        oldWidget.employeeRepo != widget.employeeRepo ||
-        oldWidget.leaveRepo != widget.leaveRepo) {
-      _detachListeners(oldWidget);
-      _attachListeners();
-    }
     _handleDataUpdate();
   }
 
   @override
   void dispose() {
-    _detachListeners();
     _entryAnimationController.dispose();
     _chartDrawAnimationController.dispose();
     _morphAnimationController.dispose();
@@ -216,20 +191,20 @@ class _AttendanceChartState extends State<AttendanceChart>
     final isMobile = ResponsiveBreakpoints.isMobile(context);
     final isTablet = ResponsiveBreakpoints.isTablet(context);
 
-    final repo = widget.attendanceRepo;
-    final bool isLoading = (repo?.isLoading ?? false) && !_hasMeaningfulData(_currentWeekData);
-    if (isLoading && widget.data == null) {
+    final bool showSkeleton =
+        widget.isLoading && !_hasMeaningfulData(_currentWeekData);
+    if (showSkeleton) {
       return _buildSkeleton(isDark, isMobile, isTablet);
     }
-    final cardBg = isDark ? const Color(0xFF0F172A) : Colors.white;
-    final border = isDark ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0);
+    final cardBg = isDark ? AppColors.darkCard : Colors.white;
+    final border = isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0);
 
     final selectedMonth =
-        repo?.selectedMonth ?? DateFormat('MMMM yyyy').format(DateTime.now());
+        widget.selectedMonth ?? DateFormat('MMMM yyyy').format(DateTime.now());
 
     // Summary counts calculated from real attendance data
-    final summary = repo?.daySummary ?? {};
-    final totalActive = widget.employeeRepo?.totalEmployeesCount ??
+    final summary = widget.summary ?? const <String, int>{};
+    final totalActive = widget.totalEmployeesCount ??
         ((summary['Present'] ?? 0) +
             (summary['Leave'] ?? 0) +
             (summary['Absent'] ?? 0));
@@ -285,7 +260,6 @@ class _AttendanceChartState extends State<AttendanceChart>
             children: [
               // 1. Header: Title, Subtitle + Month Selector
               _buildHeader(
-                repo: repo,
                 selectedMonth: selectedMonth,
                 isDark: isDark,
                 isMobile: isMobile,
@@ -404,17 +378,16 @@ class _AttendanceChartState extends State<AttendanceChart>
   }
 
   Widget _buildHeader({
-    required AttendanceRepository? repo,
     required String selectedMonth,
     required bool isDark,
     required bool isMobile,
   }) {
     final monthSelector = Container(
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF131D31) : const Color(0xFFF1F5F9),
+        color: isDark ? AppColors.darkInputFill : const Color(0xFFF1F5F9),
         borderRadius: BorderRadius.circular(8),
         border: Border.all(
-          color: isDark ? const Color(0xFF1E293B) : const Color(0xFFCBD5E1),
+          color: isDark ? AppColors.darkBorder : const Color(0xFFCBD5E1),
           width: 1,
         ),
       ),
@@ -430,9 +403,7 @@ class _AttendanceChartState extends State<AttendanceChart>
             tooltip: 'Previous Month',
             isDark: isDark,
             isMobile: isMobile,
-            onPressed: () {
-              if (repo != null) repo.previousMonth();
-            },
+            onPressed: widget.onPreviousMonth ?? () {},
           ),
           AnimatedSwitcher(
             duration: const Duration(milliseconds: 250),
@@ -459,9 +430,7 @@ class _AttendanceChartState extends State<AttendanceChart>
             tooltip: 'Next Month',
             isDark: isDark,
             isMobile: isMobile,
-            onPressed: () {
-              if (repo != null) repo.nextMonth();
-            },
+            onPressed: widget.onNextMonth ?? () {},
           ),
         ],
       ),

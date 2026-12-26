@@ -1,4 +1,4 @@
-﻿rules_version = '2';
+rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -173,6 +173,60 @@ service cloud.firestore {
     // Admin Tokens Global Collection
     match /admin_tokens/{tokenId} {
       allow read, write: if isAuthenticated();
+    }
+
+    // Monthly Employee Payroll Records (strictly admin-only; never managers/employees)
+    // Deterministic document ID: {employeeUid}_{YYYY_MM}
+    // Finalized records cannot be silently overwritten; controlled revisions
+    // must increment revisionNumber, supply revisionReason, and archive the
+    // prior snapshot in /revisions.
+    match /payroll_records/{recordId} {
+      allow read: if isAdmin();
+
+      allow create: if isAdmin() &&
+        request.resource.data.employeeUid is string &&
+        request.resource.data.employeeUid.size() > 0 &&
+        request.resource.data.payrollMonthKey is string &&
+        request.resource.data.payrollMonthKey.matches('^[0-9]{4}_(0[1-9]|1[0-2])$') &&
+        recordId == (request.resource.data.employeeUid + '_' + request.resource.data.payrollMonthKey) &&
+        request.resource.data.monthlySalaryPaise is int &&
+        request.resource.data.monthlySalaryPaise > 0 &&
+        request.resource.data.createdByUid == request.auth.uid &&
+        request.resource.data.updatedByUid == request.auth.uid &&
+        (request.resource.data.status in ['Draft', 'Calculated', 'Finalized']) &&
+        (
+          request.resource.data.status != 'Finalized' ||
+          request.resource.data.get('unresolvedForgotCheckoutDays', 0) == 0
+        );
+
+      allow update: if isAdmin() &&
+        request.resource.data.employeeUid == resource.data.employeeUid &&
+        request.resource.data.payrollMonthKey == resource.data.payrollMonthKey &&
+        request.resource.data.createdByUid == resource.data.createdByUid &&
+        request.resource.data.updatedByUid == request.auth.uid &&
+        request.resource.data.monthlySalaryPaise is int &&
+        request.resource.data.monthlySalaryPaise > 0 &&
+        (request.resource.data.status in ['Draft', 'Calculated', 'Finalized']) &&
+        (
+          request.resource.data.status != 'Finalized' ||
+          request.resource.data.get('unresolvedForgotCheckoutDays', 0) == 0
+        ) &&
+        (
+          resource.data.status != 'Finalized' ||
+          (
+            request.resource.data.revisionNumber == resource.data.get('revisionNumber', 1) + 1 &&
+            request.resource.data.revisionReason is string &&
+            request.resource.data.revisionReason.size() >= 5
+          )
+        );
+
+      allow delete: if false;
+
+      // Immutable revision archive for audited changes to finalized payroll.
+      match /revisions/{revisionId} {
+        allow read, create: if isAdmin();
+        allow update, delete: if false;
+      }
     }
   }
 }

@@ -11,7 +11,6 @@ import '../../../models/employee.dart';
 import '../../../models/eod_report.dart';
 import '../../../models/leave_request.dart';
 import '../../../models/task_item.dart';
-import '../../../repositories/notification_repository.dart';
 import '../../../widgets/common/employee_avatar.dart';
 
 class RecentActivityCard extends StatelessWidget {
@@ -21,7 +20,7 @@ class RecentActivityCard extends StatelessWidget {
   final List<EodReport>? eodReports;
   final List<Employee>? employees;
   final List<AppNotification>? notifications;
-  final NotificationRepository? notificationRepo;
+  final void Function(String notificationId)? onMarkNotificationRead;
   final Map<String, String>? employeePhotoMap;
   final Map<String, String>? employeeNameMap;
   final void Function(int sectionIndex)? onNavigateToSection;
@@ -36,7 +35,7 @@ class RecentActivityCard extends StatelessWidget {
     this.eodReports,
     this.employees,
     this.notifications,
-    this.notificationRepo,
+    this.onMarkNotificationRead,
     this.employeePhotoMap,
     this.employeeNameMap,
     this.onNavigateToSection,
@@ -255,9 +254,7 @@ class RecentActivityCard extends StatelessWidget {
 
     final rawActivities = <_RecentActivity>[];
 
-    final effectiveNotifications = notifications ??
-        notificationRepo?.validNotifications ??
-        notificationRepo?.allNotifications.where((n) => !n.isExcluded).toList();
+    final effectiveNotifications = notifications;
 
     // =========================================================================
     // Primary Source: Universal Admin Notifications Stream (Same as Notifications Page)
@@ -1167,7 +1164,7 @@ class RecentActivityCard extends StatelessWidget {
                 activities: latestActivities,
                 maxHeight: null,
                 isDark: isDark,
-                notificationRepo: notificationRepo,
+                onMarkNotificationRead: onMarkNotificationRead,
                 onNavigateToSection: onNavigateToSection,
                 formatActivityTime: _formatActivityTime,
               ),
@@ -1177,7 +1174,7 @@ class RecentActivityCard extends StatelessWidget {
               activities: latestActivities,
               maxHeight: maxHeight,
               isDark: isDark,
-              notificationRepo: notificationRepo,
+              onMarkNotificationRead: onMarkNotificationRead,
               onNavigateToSection: onNavigateToSection,
               formatActivityTime: _formatActivityTime,
             )
@@ -1201,7 +1198,7 @@ class RecentActivityCard extends StatelessWidget {
                   isRead: activity.isRead,
                   onTap: () {
                     if (activity.notificationId != null && !activity.isRead) {
-                      notificationRepo?.markAsRead(activity.notificationId!);
+                      onMarkNotificationRead?.call(activity.notificationId!);
                     }
                     if (onNavigateToSection != null) {
                       onNavigateToSection!(activity.targetSection);
@@ -1450,7 +1447,7 @@ class _DesktopActivityList extends StatefulWidget {
   final List<_RecentActivity> activities;
   final double? maxHeight;
   final bool isDark;
-  final NotificationRepository? notificationRepo;
+  final void Function(String notificationId)? onMarkNotificationRead;
   final void Function(int sectionIndex)? onNavigateToSection;
   final String Function(DateTime) formatActivityTime;
 
@@ -1458,7 +1455,7 @@ class _DesktopActivityList extends StatefulWidget {
     required this.activities,
     this.maxHeight,
     required this.isDark,
-    this.notificationRepo,
+    this.onMarkNotificationRead,
     this.onNavigateToSection,
     required this.formatActivityTime,
   });
@@ -1517,7 +1514,7 @@ class _DesktopActivityListState extends State<_DesktopActivityList> {
               isRead: activity.isRead,
               onTap: () {
                 if (activity.notificationId != null && !activity.isRead) {
-                  widget.notificationRepo?.markAsRead(activity.notificationId!);
+                  widget.onMarkNotificationRead?.call(activity.notificationId!);
                 }
                 if (widget.onNavigateToSection != null) {
                   widget.onNavigateToSection!(activity.targetSection);

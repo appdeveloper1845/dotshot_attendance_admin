@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import '../../../app/theme/app_colors.dart';
 import '../../../app/theme/app_text_styles.dart';
 import '../../../models/employee.dart';
@@ -8,13 +9,13 @@ import '../../../widgets/common/employee_avatar.dart';
 
 class AddTaskDialog extends StatefulWidget {
   final List<Employee> employees;
-  final ValueChanged<TaskItem> onTaskAdded;
+  final Future<({bool ok, String message})> Function(TaskItem task) onTaskSaved;
   final TaskItem? taskToEdit;
 
   const AddTaskDialog({
     super.key,
     required this.employees,
-    required this.onTaskAdded,
+    required this.onTaskSaved,
     this.taskToEdit,
   });
 
@@ -25,27 +26,41 @@ class AddTaskDialog extends StatefulWidget {
 class _AddTaskDialogState extends State<AddTaskDialog> {
   final _formKey = GlobalKey<FormState>();
   final _titleController = TextEditingController();
-  final _projectController = TextEditingController(text: 'DotShot Digital Attendance');
+  final _projectController =
+      TextEditingController(text: 'DotShot Digital Attendance');
   final _descriptionController = TextEditingController();
-  final _dueDateController = TextEditingController(text: 'Today, 6:00 PM');
-  late Employee _selectedEmployee;
+  final _dueDateController = TextEditingController();
+
+  late final List<Employee> _availableEmployees;
+  Employee? _selectedEmployee;
   String _priority = 'High';
   String _status = 'Pending';
+  bool _submitting = false;
+  String? _inlineError;
+
+  static String _employeeKey(Employee e) =>
+      e.uid.trim().isNotEmpty ? e.uid.trim() : e.id.trim();
 
   @override
   void initState() {
     super.initState();
     final edit = widget.taskToEdit;
+    _availableEmployees = List<Employee>.from(widget.employees);
+
     if (edit != null) {
       _titleController.text = edit.title;
       _projectController.text = edit.project;
       _descriptionController.text = edit.description;
       _dueDateController.text = edit.dueDate;
-      _priority = edit.priority;
-      _status = edit.status;
+      _priority = ['Low', 'Medium', 'High', 'Urgent'].contains(edit.priority)
+          ? edit.priority
+          : 'Medium';
+      _status = ['Pending', 'In Progress', 'Completed'].contains(edit.status)
+          ? edit.status
+          : (edit.isCompleted ? 'Completed' : 'Pending');
 
       Employee? matched;
-      for (final e in widget.employees) {
+      for (final e in _availableEmployees) {
         if ((e.uid.isNotEmpty && e.uid == edit.assignedEmployeeId) ||
             (e.id.isNotEmpty && e.id == edit.assignedEmployeeId) ||
             e.name.toLowerCase() == edit.assignedEmployeeName.toLowerCase()) {
@@ -53,31 +68,30 @@ class _AddTaskDialogState extends State<AddTaskDialog> {
           break;
         }
       }
-      _selectedEmployee = matched ??
-          (widget.employees.isNotEmpty
-              ? widget.employees.first
-              : Employee(
-                  id: edit.assignedEmployeeId,
-                  name: edit.assignedEmployeeName,
-                  email: '',
-                  department: 'General',
-                  faceIdStatus: 'Registered',
-                  status: 'Active',
-                  initials: edit.initials,
-                  photoUrl: edit.photoUrl,
-                ));
+
+      if (matched == null && edit.assignedEmployeeId.trim().isNotEmpty) {
+        matched = Employee(
+          uid: edit.assignedEmployeeId.trim(),
+          id: edit.assignedEmployeeId.trim(),
+          name: edit.assignedEmployeeName.trim().isNotEmpty
+              ? edit.assignedEmployeeName.trim()
+              : edit.assignedEmployeeId.trim(),
+          email: '',
+          department: 'General',
+          faceIdStatus: 'Pending',
+          status: 'Active',
+          initials: edit.initials,
+          photoUrl: edit.photoUrl,
+        );
+        _availableEmployees.insert(0, matched);
+      }
+
+      _selectedEmployee =
+          matched ?? (_availableEmployees.isNotEmpty ? _availableEmployees.first : null);
     } else {
-      _selectedEmployee = widget.employees.isNotEmpty
-          ? widget.employees.first
-          : const Employee(
-              id: 'DDVP204',
-              name: 'Ritik Pawar',
-              email: 'ritikpawar005@gmail.com',
-              department: 'Development',
-              faceIdStatus: 'Registered',
-              status: 'Active',
-              initials: 'RP',
-            );
+      _dueDateController.text = DateFormat('yyyy-MM-dd').format(DateTime.now());
+      _selectedEmployee =
+          _availableEmployees.isNotEmpty ? _availableEmployees.first : null;
     }
   }
 
@@ -90,32 +104,79 @@ class _AddTaskDialogState extends State<AddTaskDialog> {
     super.dispose();
   }
 
-  void _submit() {
-    if (_formKey.currentState?.validate() ?? false) {
-      final edit = widget.taskToEdit;
-      final task = TaskItem(
-        id: edit?.id ?? 'TSK-${DateTime.now().millisecondsSinceEpoch % 100000}',
-        title: _titleController.text.trim(),
-        project: _projectController.text.trim().isNotEmpty
-            ? _projectController.text.trim()
-            : 'General',
-        description: _descriptionController.text.trim(),
-        assignedEmployeeId: _selectedEmployee.uid.isNotEmpty
-            ? _selectedEmployee.uid
-            : _selectedEmployee.id,
-        assignedEmployeeName: _selectedEmployee.name,
-        initials: _selectedEmployee.initials,
-        photoUrl: _selectedEmployee.photoUrl,
-        dueDate: _dueDateController.text.trim(),
-        status: _status,
-        priority: _priority,
-        isCompleted: _status == 'Completed',
-        assignedBy: edit?.assignedBy ?? 'Administrator',
-        assignedByUid: edit?.assignedByUid,
-      );
+  Future<void> _pickDueDate() async {
+    final now = DateTime.now();
+    final existing = DateTime.tryParse(_dueDateController.text.trim());
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: existing ?? now,
+      firstDate: DateTime(now.year - 1, 1, 1),
+      lastDate: DateTime(now.year + 3, 12, 31),
+    );
+    if (picked != null && mounted) {
+      setState(() {
+        _dueDateController.text = DateFormat('yyyy-MM-dd').format(picked);
+      });
+    }
+  }
 
-      widget.onTaskAdded(task);
-      Navigator.of(context).pop();
+  Future<void> _submit() async {
+    if (_submitting) return;
+    setState(() => _inlineError = null);
+
+    if (!(_formKey.currentState?.validate() ?? false)) {
+      return;
+    }
+
+    final selected = _selectedEmployee;
+    final assigneeUid = selected != null ? _employeeKey(selected) : '';
+    if (selected == null || assigneeUid.isEmpty) {
+      setState(() {
+        _inlineError =
+            'No active employee is selected. Add or sync employees before assigning tasks.';
+      });
+      return;
+    }
+
+    final edit = widget.taskToEdit;
+    final task = TaskItem(
+      id: edit?.id ?? 'TSK-${DateTime.now().millisecondsSinceEpoch}',
+      title: _titleController.text.trim(),
+      project: _projectController.text.trim().isNotEmpty
+          ? _projectController.text.trim()
+          : 'General',
+      description: _descriptionController.text.trim(),
+      assignedEmployeeId: assigneeUid,
+      assignedEmployeeName: selected.name,
+      initials: selected.initials,
+      photoUrl: selected.photoUrl,
+      dueDate: _dueDateController.text.trim(),
+      status: _status,
+      priority: _priority,
+      isCompleted: _status == 'Completed',
+      assignedBy: edit?.assignedBy,
+      assignedByUid: edit?.assignedByUid,
+      createdAt: edit?.createdAt,
+    );
+
+    setState(() => _submitting = true);
+    try {
+      final result = await widget.onTaskSaved(task);
+      if (!mounted) return;
+      if (result.ok) {
+        Navigator.of(context).pop(result);
+      } else {
+        setState(() {
+          _submitting = false;
+          _inlineError = result.message;
+        });
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _submitting = false;
+        _inlineError = 'Failed to save task: $e';
+      });
     }
   }
 
@@ -123,20 +184,21 @@ class _AddTaskDialogState extends State<AddTaskDialog> {
     required bool isDark,
     required String hintText,
     required IconData prefixIcon,
+    Widget? suffixIcon,
   }) {
-    final fillColor = isDark ? const Color(0xFF141D30) : const Color(0xFFF8FAFC);
+    final fillColor = isDark ? AppColors.darkBackground : const Color(0xFFF8FAFC);
     final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final iconColor = isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted;
+    final iconColor =
+        isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted;
 
     return InputDecoration(
       hintText: hintText,
-      hintStyle: AppTextStyles.bodySmall(
-        color: iconColor,
-      ),
+      hintStyle: AppTextStyles.bodySmall(color: iconColor),
       filled: true,
       fillColor: fillColor,
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       prefixIcon: Icon(prefixIcon, size: 20, color: iconColor),
+      suffixIcon: suffixIcon,
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(10),
         borderSide: BorderSide(color: borderColor, width: 1),
@@ -167,379 +229,488 @@ class _AddTaskDialogState extends State<AddTaskDialog> {
     final isMobile = screenWidth < 600;
     final dialogWidth = (screenWidth - 32).clamp(0.0, 560.0);
     final isEdit = widget.taskToEdit != null;
+    final hasEmployees = _availableEmployees.isNotEmpty;
 
     return Dialog(
       backgroundColor: isDark ? AppColors.darkCard : AppColors.lightCard,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       elevation: 12,
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final contentConstraints = BoxConstraints(
-            maxWidth: dialogWidth,
-            maxHeight: MediaQuery.sizeOf(context).height * 0.9,
-          );
-
-          return ConstrainedBox(
-            constraints: contentConstraints,
-            child: SingleChildScrollView(
-              child: Padding(
-                padding: EdgeInsets.all(isMobile ? 18 : 24),
-                child: Form(
-                  key: _formKey,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: dialogWidth,
+          maxHeight: MediaQuery.sizeOf(context).height * 0.9,
+        ),
+        child: SingleChildScrollView(
+          child: Padding(
+            padding: EdgeInsets.all(isMobile ? 16 : 24),
+            child: Form(
+              key: _formKey,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      // Header Section
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Row(
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.all(8),
-                                decoration: BoxDecoration(
-                                  color: AppColors.primary.withValues(alpha: 0.12),
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                child: Icon(
-                                  isEdit ? Icons.edit_note_rounded : Icons.add_task_rounded,
-                                  color: AppColors.primary,
-                                  size: 20,
-                                ),
+                      Expanded(
+                        child: Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: AppColors.primary.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(8),
                               ),
-                              const SizedBox(width: 12),
-                              Text(
+                              child: Icon(
+                                isEdit
+                                    ? Icons.edit_note_rounded
+                                    : Icons.add_task_rounded,
+                                color: AppColors.primary,
+                                size: 20,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Text(
                                 isEdit ? 'Edit Task' : 'Create New Task',
                                 style: AppTextStyles.h2(
-                                  color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                                  color: isDark
+                                      ? AppColors.darkTextPrimary
+                                      : AppColors.lightTextPrimary,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close),
+                        splashRadius: 20,
+                        onPressed:
+                            _submitting ? null : () => Navigator.of(context).pop(),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  if (_inlineError != null) ...[
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: AppColors.error.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: AppColors.error.withValues(alpha: 0.4),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.error_outline_rounded,
+                            color: AppColors.error,
+                            size: 18,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              _inlineError!,
+                              style: AppTextStyles.caption(
+                                color: AppColors.error,
+                                weight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                  ],
+                  Text(
+                    'Task Title *',
+                    style: AppTextStyles.caption(
+                      color: isDark
+                          ? AppColors.darkTextPrimary
+                          : AppColors.lightTextPrimary,
+                      weight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  TextFormField(
+                    controller: _titleController,
+                    style: AppTextStyles.body(
+                      color: isDark
+                          ? AppColors.darkTextPrimary
+                          : AppColors.lightTextPrimary,
+                    ),
+                    decoration: _customInputDecoration(
+                      isDark: isDark,
+                      hintText: 'e.g. Design app screen layout',
+                      prefixIcon: Icons.task_alt,
+                    ),
+                    validator: (value) {
+                      if (value == null || value.trim().isEmpty) {
+                        return 'Task title is required';
+                      }
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: 16),
+                  _ResponsiveFormRow(
+                    isMobile: isMobile,
+                    first: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Project',
+                          style: AppTextStyles.caption(
+                            color: isDark
+                                ? AppColors.darkTextPrimary
+                                : AppColors.lightTextPrimary,
+                            weight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        TextFormField(
+                          controller: _projectController,
+                          style: AppTextStyles.body(
+                            color: isDark
+                                ? AppColors.darkTextPrimary
+                                : AppColors.lightTextPrimary,
+                          ),
+                          decoration: _customInputDecoration(
+                            isDark: isDark,
+                            hintText: 'e.g. Attendance App',
+                            prefixIcon: Icons.folder_outlined,
+                          ),
+                        ),
+                      ],
+                    ),
+                    second: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Due Date *',
+                          style: AppTextStyles.caption(
+                            color: isDark
+                                ? AppColors.darkTextPrimary
+                                : AppColors.lightTextPrimary,
+                            weight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        TextFormField(
+                          controller: _dueDateController,
+                          style: AppTextStyles.body(
+                            color: isDark
+                                ? AppColors.darkTextPrimary
+                                : AppColors.lightTextPrimary,
+                          ),
+                          decoration: _customInputDecoration(
+                            isDark: isDark,
+                            hintText: 'YYYY-MM-DD',
+                            prefixIcon: Icons.calendar_today_outlined,
+                            suffixIcon: IconButton(
+                              tooltip: 'Pick date',
+                              icon: const Icon(
+                                Icons.date_range_rounded,
+                                size: 18,
+                                color: AppColors.primary,
+                              ),
+                              onPressed: _pickDueDate,
+                            ),
+                          ),
+                          validator: (value) {
+                            if (value == null || value.trim().isEmpty) {
+                              return 'Due date is required';
+                            }
+                            return null;
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    'Assign To *',
+                    style: AppTextStyles.caption(
+                      color: isDark
+                          ? AppColors.darkTextPrimary
+                          : AppColors.lightTextPrimary,
+                      weight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  if (!hasEmployees)
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: AppColors.warning.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: AppColors.warning.withValues(alpha: 0.4),
+                        ),
+                      ),
+                      child: Text(
+                        'No employees available to assign. Please ensure active employees are loaded.',
+                        style: AppTextStyles.caption(
+                          color: AppColors.warning,
+                          weight: FontWeight.w600,
+                        ),
+                      ),
+                    )
+                  else
+                    DropdownButtonFormField<String>(
+                      initialValue: _selectedEmployee != null
+                          ? _employeeKey(_selectedEmployee!)
+                          : null,
+                      isExpanded: true,
+                      icon: Icon(
+                        Icons.keyboard_arrow_down,
+                        color: isDark
+                            ? AppColors.darkTextSecondary
+                            : AppColors.lightTextSecondary,
+                      ),
+                      decoration: _customInputDecoration(
+                        isDark: isDark,
+                        hintText: 'Select Employee',
+                        prefixIcon: Icons.person_outline_rounded,
+                      ),
+                      dropdownColor:
+                          isDark ? AppColors.darkCard : AppColors.lightCard,
+                      validator: (val) {
+                        if (val == null || val.trim().isEmpty) {
+                          return 'Please select an employee';
+                        }
+                        return null;
+                      },
+                      items: _availableEmployees.map((emp) {
+                        final key = _employeeKey(emp);
+                        return DropdownMenuItem<String>(
+                          value: key,
+                          child: Row(
+                            children: [
+                              EmployeeAvatar(
+                                initials: emp.initials,
+                                photoUrl: emp.photoUrl,
+                                size: 24,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  emp.name,
+                                  style: AppTextStyles.body(
+                                    color: isDark
+                                        ? AppColors.darkTextPrimary
+                                        : AppColors.lightTextPrimary,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                 ),
                               ),
                             ],
                           ),
-                          IconButton(
-                            icon: const Icon(Icons.close),
-                            splashRadius: 20,
-                            onPressed: () => Navigator.of(context).pop(),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 20),
-
-                      // Task Title Field
-                      Text(
-                        'Task Title *',
-                        style: AppTextStyles.caption(
-                          color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                          weight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      TextFormField(
-                        controller: _titleController,
-                        style: AppTextStyles.body(
-                          color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                        ),
-                        decoration: _customInputDecoration(
-                          isDark: isDark,
-                          hintText: 'e.g. Design app screen layout',
-                          prefixIcon: Icons.task_alt,
-                        ),
-                        validator: (value) {
-                          if (value == null || value.trim().isEmpty) {
-                            return 'Task title is required';
-                          }
-                          return null;
-                        },
-                      ),
-
-                      const SizedBox(height: 16),
-
-                      // Project & Due Date
-                      _ResponsiveFormRow(
-                        isMobile: isMobile,
-                        first: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Project',
-                              style: AppTextStyles.caption(
-                                color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                                weight: FontWeight.w600,
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                            TextFormField(
-                              controller: _projectController,
-                              style: AppTextStyles.body(
-                                color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                              ),
-                              decoration: _customInputDecoration(
-                                isDark: isDark,
-                                hintText: 'e.g. Attendance App',
-                                prefixIcon: Icons.folder_outlined,
-                              ),
-                            ),
-                          ],
-                        ),
-                        second: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Due Date / Time',
-                              style: AppTextStyles.caption(
-                                color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                                weight: FontWeight.w600,
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                            TextFormField(
-                              controller: _dueDateController,
-                              style: AppTextStyles.body(
-                                color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                              ),
-                              decoration: _customInputDecoration(
-                                isDark: isDark,
-                                hintText: 'Today, 6:00 PM',
-                                prefixIcon: Icons.calendar_today_outlined,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-
-                      const SizedBox(height: 16),
-
-                      // Assignee Selection Dropdown
-                      Text(
-                        'Assign To',
-                        style: AppTextStyles.caption(
-                          color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                          weight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      DropdownButtonFormField<Employee>(
-                        initialValue: _selectedEmployee,
-                        isExpanded: true,
-                        icon: Icon(
-                          Icons.keyboard_arrow_down,
-                          color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
-                        ),
-                        decoration: _customInputDecoration(
-                          isDark: isDark,
-                          hintText: 'Select Employee',
-                          prefixIcon: Icons.person_outline_rounded,
-                        ),
-                        dropdownColor: isDark ? AppColors.darkCard : AppColors.lightCard,
-                        items: widget.employees.map((emp) {
-                          return DropdownMenuItem<Employee>(
-                            value: emp,
-                            child: Row(
-                              children: [
-                                EmployeeAvatar(initials: emp.initials, photoUrl: emp.photoUrl, size: 24),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Text(
-                                    emp.name,
-                                    style: AppTextStyles.body(
-                                      color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          );
-                        }).toList(),
-                        onChanged: (val) {
-                          if (val != null) {
-                            setState(() => _selectedEmployee = val);
-                          }
-                        },
-                      ),
-
-                      const SizedBox(height: 16),
-
-                      // Description Field
-                      Text(
-                        'Description / Action Items',
-                        style: AppTextStyles.caption(
-                          color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                          weight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      TextFormField(
-                        controller: _descriptionController,
-                        maxLines: 3,
-                        style: AppTextStyles.body(
-                          color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                        ),
-                        decoration: _customInputDecoration(
-                          isDark: isDark,
-                          hintText: 'Provide task details or clear instructions for the employee...',
-                          prefixIcon: Icons.notes_outlined,
-                        ),
-                      ),
-
-                      const SizedBox(height: 18),
-
-                      // Priority Selector Section
-                      Text(
-                        'Priority Level',
-                        style: AppTextStyles.caption(
-                          color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                          weight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      _buildPrioritySelector(isDark),
-
-                      const SizedBox(height: 18),
-
-                      // Initial Status Selector Section
-                      Text(
-                        'Status',
-                        style: AppTextStyles.caption(
-                          color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                          weight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      _buildStatusSelector(isDark),
-
-                      const SizedBox(height: 28),
-
-                      // Dialog Footer Actions
-                      _buildActions(isEdit),
-                    ],
+                        );
+                      }).toList(),
+                      onChanged: (key) {
+                        if (key == null) return;
+                        final match = _availableEmployees
+                            .firstWhere((e) => _employeeKey(e) == key);
+                        setState(() => _selectedEmployee = match);
+                      },
+                    ),
+                  const SizedBox(height: 16),
+                  Text(
+                    'Description / Action Items',
+                    style: AppTextStyles.caption(
+                      color: isDark
+                          ? AppColors.darkTextPrimary
+                          : AppColors.lightTextPrimary,
+                      weight: FontWeight.w600,
+                    ),
                   ),
-                ),
+                  const SizedBox(height: 6),
+                  TextFormField(
+                    controller: _descriptionController,
+                    maxLines: 3,
+                    style: AppTextStyles.body(
+                      color: isDark
+                          ? AppColors.darkTextPrimary
+                          : AppColors.lightTextPrimary,
+                    ),
+                    decoration: _customInputDecoration(
+                      isDark: isDark,
+                      hintText:
+                          'Provide task details or clear instructions for the employee...',
+                      prefixIcon: Icons.notes_outlined,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    'Priority Level',
+                    style: AppTextStyles.caption(
+                      color: isDark
+                          ? AppColors.darkTextPrimary
+                          : AppColors.lightTextPrimary,
+                      weight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  _buildPrioritySelector(isDark),
+                  const SizedBox(height: 16),
+                  Text(
+                    'Status',
+                    style: AppTextStyles.caption(
+                      color: isDark
+                          ? AppColors.darkTextPrimary
+                          : AppColors.lightTextPrimary,
+                      weight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  _buildStatusSelector(isDark),
+                  const SizedBox(height: 24),
+                  _buildActions(isEdit, hasEmployees),
+                ],
               ),
             ),
-          );
-        },
+          ),
+        ),
       ),
     );
   }
 
   Widget _buildPrioritySelector(bool isDark) {
     const priorities = ['Low', 'Medium', 'High', 'Urgent'];
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final itemWidth = (constraints.maxWidth - (priorities.length - 1) * 8) / priorities.length;
-        return Row(
-          children: priorities.map((p) {
-            final isSelected = _priority == p;
-            Color accentColor = AppColors.primary;
-            if (p == 'High' || p == 'Urgent') accentColor = AppColors.error;
-            if (p == 'Medium') accentColor = AppColors.warning;
-            if (p == 'Low') accentColor = AppColors.success;
+    return Row(
+      children: priorities.map((p) {
+        final isSelected = _priority == p;
+        Color accentColor = AppColors.primary;
+        if (p == 'High' || p == 'Urgent') accentColor = AppColors.error;
+        if (p == 'Medium') accentColor = AppColors.warning;
+        if (p == 'Low') accentColor = AppColors.success;
 
-            return Container(
-              width: itemWidth,
-              margin: EdgeInsets.only(right: p == priorities.last ? 0 : 8),
-              child: InkWell(
-                onTap: () => setState(() => _priority = p),
-                borderRadius: BorderRadius.circular(8),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(vertical: 10),
-                  decoration: BoxDecoration(
+        return Expanded(
+          child: Padding(
+            padding: EdgeInsets.only(right: p == priorities.last ? 0 : 8),
+            child: InkWell(
+              onTap: () => setState(() => _priority = p),
+              borderRadius: BorderRadius.circular(8),
+              child: Container(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                decoration: BoxDecoration(
+                  color: isSelected
+                      ? accentColor.withValues(alpha: 0.15)
+                      : (isDark
+                          ? AppColors.darkBackground
+                          : const Color(0xFFF1F5F9)),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
                     color: isSelected
-                        ? accentColor.withValues(alpha: 0.15)
-                        : (isDark ? const Color(0xFF141D30) : const Color(0xFFF1F5F9)),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(
-                      color: isSelected
-                          ? accentColor
-                          : (isDark ? AppColors.darkBorder : AppColors.lightBorder),
-                      width: isSelected ? 1.5 : 1,
-                    ),
-                  ),
-                  alignment: Alignment.center,
-                  child: Text(
-                    p,
-                    style: AppTextStyles.caption(
-                      color: isSelected
-                          ? accentColor
-                          : (isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary),
-                      weight: isSelected ? FontWeight.w700 : FontWeight.w500,
-                    ),
+                        ? accentColor
+                        : (isDark
+                            ? AppColors.darkBorder
+                            : AppColors.lightBorder),
+                    width: isSelected ? 1.5 : 1,
                   ),
                 ),
+                alignment: Alignment.center,
+                child: Text(
+                  p,
+                  style: AppTextStyles.caption(
+                    color: isSelected
+                        ? accentColor
+                        : (isDark
+                            ? AppColors.darkTextSecondary
+                            : AppColors.lightTextSecondary),
+                    weight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
-            );
-          }).toList(),
+            ),
+          ),
         );
-      },
+      }).toList(),
     );
   }
 
   Widget _buildStatusSelector(bool isDark) {
     const statuses = ['Pending', 'In Progress', 'Completed'];
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final itemWidth = (constraints.maxWidth - (statuses.length - 1) * 8) / statuses.length;
-        return Row(
-          children: statuses.map((s) {
-            final isSelected = _status == s;
-            return Container(
-              width: itemWidth,
-              margin: EdgeInsets.only(right: s == statuses.last ? 0 : 8),
-              child: InkWell(
-                onTap: () => setState(() => _status = s),
-                borderRadius: BorderRadius.circular(8),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(vertical: 10),
-                  decoration: BoxDecoration(
+    return Row(
+      children: statuses.map((s) {
+        final isSelected = _status == s;
+        return Expanded(
+          child: Padding(
+            padding: EdgeInsets.only(right: s == statuses.last ? 0 : 8),
+            child: InkWell(
+              onTap: () => setState(() => _status = s),
+              borderRadius: BorderRadius.circular(8),
+              child: Container(
+                padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+                decoration: BoxDecoration(
+                  color: isSelected
+                      ? AppColors.primary.withValues(alpha: 0.15)
+                      : (isDark
+                          ? AppColors.darkBackground
+                          : const Color(0xFFF1F5F9)),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
                     color: isSelected
-                        ? AppColors.primary.withValues(alpha: 0.15)
-                        : (isDark ? const Color(0xFF141D30) : const Color(0xFFF1F5F9)),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(
-                      color: isSelected
-                          ? AppColors.primary
-                          : (isDark ? AppColors.darkBorder : AppColors.lightBorder),
-                      width: isSelected ? 1.5 : 1,
-                    ),
-                  ),
-                  alignment: Alignment.center,
-                  child: Text(
-                    s,
-                    style: AppTextStyles.caption(
-                      color: isSelected
-                          ? AppColors.primary
-                          : (isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary),
-                      weight: isSelected ? FontWeight.w700 : FontWeight.w500,
-                    ),
+                        ? AppColors.primary
+                        : (isDark
+                            ? AppColors.darkBorder
+                            : AppColors.lightBorder),
+                    width: isSelected ? 1.5 : 1,
                   ),
                 ),
+                alignment: Alignment.center,
+                child: Text(
+                  s,
+                  style: AppTextStyles.caption(
+                    color: isSelected
+                        ? AppColors.primary
+                        : (isDark
+                            ? AppColors.darkTextSecondary
+                            : AppColors.lightTextSecondary),
+                    weight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
-            );
-          }).toList(),
+            ),
+          ),
         );
-      },
+      }).toList(),
     );
   }
 
-  Widget _buildActions(bool isEdit) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.end,
+  Widget _buildActions(bool isEdit, bool hasEmployees) {
+    return Wrap(
+      alignment: WrapAlignment.end,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 12,
+      runSpacing: 8,
       children: [
         TextButton(
-          onPressed: () => Navigator.of(context).pop(),
+          onPressed: _submitting ? null : () => Navigator.of(context).pop(),
           child: Text(
             'Cancel',
             style: AppTextStyles.body(color: AppColors.darkTextMuted),
           ),
         ),
-        const SizedBox(width: 12),
         ActionButton(
-          text: isEdit ? 'Save Changes' : 'Create Task',
-          icon: isEdit ? Icons.check_rounded : Icons.add_rounded,
-          onPressed: _submit,
+          text: _submitting
+              ? 'Saving...'
+              : (isEdit ? 'Save Changes' : 'Create Task'),
+          icon: _submitting
+              ? Icons.hourglass_top_rounded
+              : (isEdit ? Icons.check_rounded : Icons.add_rounded),
+          onPressed: (!hasEmployees || _submitting) ? null : _submit,
         ),
       ],
     );

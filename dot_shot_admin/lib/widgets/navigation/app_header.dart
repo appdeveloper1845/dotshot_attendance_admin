@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import '../../app/theme/app_colors.dart';
 import '../../app/theme/app_dimensions.dart';
 import '../../app/theme/app_text_styles.dart';
-import '../../app/theme/theme_provider.dart';
+import '../../app/theme/theme_controller.dart';
 import '../../core/responsive/screen_type.dart';
 import '../../models/user_model.dart';
 import '../common/action_button.dart';
@@ -11,7 +12,8 @@ import '../common/employee_avatar.dart';
 class AppHeader extends StatelessWidget {
   final String title;
   final String subtitle;
-  final ThemeProvider themeProvider;
+  final String? mobileSubtitle;
+  final ThemeController themeProvider;
   final int unreadNotificationsCount;
   final int unreadMessagesCount;
   final UserModel? currentUser;
@@ -27,6 +29,7 @@ class AppHeader extends StatelessWidget {
     super.key,
     required this.title,
     required this.subtitle,
+    this.mobileSubtitle,
     required this.themeProvider,
     required this.unreadNotificationsCount,
     this.unreadMessagesCount = 0,
@@ -258,13 +261,16 @@ class AppHeader extends StatelessWidget {
   }
 
   String _getMobileSubtitle(String title) {
+    if (mobileSubtitle != null && mobileSubtitle!.trim().isNotEmpty) {
+      return mobileSubtitle!;
+    }
     switch (title.toLowerCase()) {
       case 'dashboard':
         return 'Overview & Real-time Stats';
       case 'employees':
         return 'Directory & Face ID';
       case 'attendance':
-        return 'September 2026 Records';
+        return '${DateFormat('MMMM yyyy').format(DateTime.now())} Records';
       case 'leave requests':
         return 'Team Applications';
       case 'tasks':

@@ -1,20 +1,35 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:get/get.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:dot_shot_admin/core/services/auth_service.dart';
 import 'package:dot_shot_admin/features/profile/screens/profile_screen.dart';
+import 'package:dot_shot_admin/models/user_model.dart';
+
+const _testAdmin = UserModel(
+  id: 'test-admin-uid',
+  name: 'Test Admin',
+  email: 'admin@test.local',
+  phoneNumber: '+91 98765 43210',
+  employeeId: 'DS-ADM-01',
+  department: 'Administration',
+  designation: 'Super Admin',
+  joiningDate: '12/01/2024',
+  initials: 'TA',
+  role: 'admin',
+);
 
 class MockSlowAuthService extends AuthService {
-  MockSlowAuthService() : super(initialAuthenticated: true);
+  MockSlowAuthService() : super() {
+    isInitializedRx.value = true;
+    isAuthenticatedRx.value = true;
+    currentUserRx.value = _testAdmin;
+  }
 
   Completer<void>? logoutCompleter;
   bool shouldThrowOnLogout = false;
   int logoutCallCount = 0;
-
-  @override
-  bool get isAuthenticated => _mockAuth;
-  bool _mockAuth = true;
 
   @override
   Future<void> logout() async {
@@ -25,8 +40,8 @@ class MockSlowAuthService extends AuthService {
     if (shouldThrowOnLogout) {
       throw Exception('Network error during sign out');
     }
-    _mockAuth = false;
-    notifyListeners();
+    isAuthenticatedRx.value = false;
+    currentUserRx.value = null;
   }
 }
 
@@ -34,8 +49,11 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUp(() {
+    Get.reset();
     SharedPreferences.setMockInitialValues({});
   });
+
+  tearDown(Get.reset);
 
   group('Profile Logout Loading Indicator Tests', () {
     testWidgets('Clicking Logout opens unchanged confirmation dialog', (tester) async {
@@ -59,13 +77,11 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Find Logout button on ProfileScreen and tap it
       final profileLogoutBtn = find.widgetWithText(OutlinedButton, 'Logout');
       expect(profileLogoutBtn, findsOneWidget);
       await tester.tap(profileLogoutBtn);
       await tester.pumpAndSettle();
 
-      // Verify confirmation popup is shown with title and content
       expect(find.text('Confirm Logout'), findsOneWidget);
       expect(
         find.text(
@@ -100,26 +116,19 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Tap Logout on Profile page
       await tester.tap(find.widgetWithText(OutlinedButton, 'Logout'));
       await tester.pumpAndSettle();
 
-      // Tap Logout in confirmation dialog
       await tester.tap(find.widgetWithText(ElevatedButton, 'Logout'));
-      await tester.pump(); // Start transition to loading dialog
+      await tester.pump();
 
-      // Verify loading indicator is displayed with circular spinner and 'Logging out...'
       expect(find.text('Logging out...'), findsOneWidget);
       expect(find.byType(CircularProgressIndicator), findsOneWidget);
-
-      // Verify multiple logout requests are prevented
       expect(authService.logoutCallCount, 1);
 
-      // Complete logout
       completer.complete();
       await tester.pumpAndSettle();
 
-      // Verify loader is dismissed and user is logged out
       expect(find.text('Logging out...'), findsNothing);
       expect(authService.isAuthenticated, isFalse);
     });
@@ -146,24 +155,17 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Tap Logout on Profile page
       await tester.tap(find.widgetWithText(OutlinedButton, 'Logout'));
       await tester.pumpAndSettle();
 
-      // Tap Logout in confirmation dialog
       await tester.tap(find.widgetWithText(ElevatedButton, 'Logout'));
-      await tester.pump(); // Start logout & dialog
-      await tester.pump(const Duration(milliseconds: 500)); // Complete dialog exit
-      await tester.pump(const Duration(milliseconds: 500)); // Let SnackBar animate in
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
 
-      // Verify loader is hidden
       expect(find.text('Logging out...'), findsNothing);
-
-      // Verify error snackbar is displayed
       expect(find.text('Network error during sign out'), findsOneWidget);
       expect(find.byType(SnackBar), findsOneWidget);
-
-      // User remains authenticated
       expect(authService.isAuthenticated, isTrue);
     });
   });

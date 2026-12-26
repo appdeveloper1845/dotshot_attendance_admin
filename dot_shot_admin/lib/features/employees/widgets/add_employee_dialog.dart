@@ -8,6 +8,7 @@ import '../../../app/theme/app_dimensions.dart';
 import '../../../app/theme/app_text_styles.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/services/firestore_service.dart';
+import '../../../core/services/logger_service.dart';
 import '../../../models/employee.dart';
 import '../../../widgets/common/action_button.dart';
 import '../../../widgets/common/employee_avatar.dart';
@@ -30,10 +31,10 @@ class _AddEmployeeDialogState extends State<AddEmployeeDialog> {
   late final TextEditingController _idController;
 
   String _selectedDept = 'Development';
-  String _selectedRole = 'employee';
   final String _faceIdStatus = 'Pending';
   String _status = 'Active';
   bool _isSubmitting = false;
+  bool _idEditedManually = false;
 
   @override
   void initState() {
@@ -53,9 +54,11 @@ class _AddEmployeeDialogState extends State<AddEmployeeDialog> {
   }
 
   void _onNameChanged(String val) {
+    if (_idEditedManually) return;
     final initials = Employee.generateInitials(val);
-    final randomNum = 100 + Random().nextInt(899);
-    _idController.text = 'DD$initials$randomNum';
+    final suffix = (val.trim().hashCode.abs() % 900) + 100;
+    _idController.text = 'DD$initials$suffix';
+    setState(() {});
   }
 
   Uint8List? _pickedPhotoBytes;
@@ -103,7 +106,7 @@ class _AddEmployeeDialogState extends State<AddEmployeeDialog> {
             bytes: _pickedPhotoBytes!,
           );
         } catch (e) {
-          debugPrint('[AddEmployeeDialog] Error uploading photo: $e');
+          LoggerService.error('AddEmployeeDialog', 'Error uploading photo', e);
           if (mounted) {
             setState(() => _isSubmitting = false);
             ScaffoldMessenger.of(context).showSnackBar(
@@ -124,7 +127,7 @@ class _AddEmployeeDialogState extends State<AddEmployeeDialog> {
         phoneNumber: _phoneController.text.trim(),
         department: _selectedDept,
         designation: _designationController.text.trim(),
-        role: _selectedRole,
+        role: AppConstants.roleEmployee,
         joiningDate: todayFormatted,
         birthday: 'N/A',
         faceIdStatus: _faceIdStatus,
@@ -455,6 +458,7 @@ class _AddEmployeeDialogState extends State<AddEmployeeDialog> {
                             const SizedBox(height: 6),
                             TextFormField(
                               controller: _idController,
+                              onChanged: (_) => _idEditedManually = true,
                               validator: (val) => val == null || val.trim().isEmpty ? 'Employee ID is required' : null,
                               decoration: const InputDecoration(
                                 hintText: 'DDVP212',
@@ -491,32 +495,43 @@ class _AddEmployeeDialogState extends State<AddEmployeeDialog> {
 
                       const SizedBox(height: 14),
 
-                      // Role & Status
+                      // Role Notice (always 'employee') & Status
                       _buildFieldRow(
                         isCompact: isCompact,
                         firstField: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'Role',
+                              'Assigned Role',
                               style: AppTextStyles.caption(
                                 color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
                                 weight: FontWeight.w600,
                               ),
                             ),
                             const SizedBox(height: 6),
-                            DropdownButtonFormField<String>(
-                              initialValue: _selectedRole,
-                              decoration: const InputDecoration(
-                                prefixIcon: Icon(Icons.admin_panel_settings_outlined, size: 18),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                              decoration: BoxDecoration(
+                                color: isDark ? AppColors.darkInputFill : AppColors.lightInputFill,
+                                borderRadius: AppDimensions.roundedMedium,
+                                border: Border.all(
+                                  color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                                ),
                               ),
-                              dropdownColor: isDark ? AppColors.darkCard : AppColors.lightCard,
-                              items: [
-                                DropdownMenuItem(value: 'employee', child: Text('Employee', style: AppTextStyles.body())),
-                                DropdownMenuItem(value: 'manager', child: Text('Manager', style: AppTextStyles.body())),
-                                DropdownMenuItem(value: 'admin', child: Text('Admin', style: AppTextStyles.body())),
-                              ],
-                              onChanged: (val) => setState(() => _selectedRole = val!),
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.badge_outlined, size: 18, color: AppColors.primary),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      'Employee (Standard)',
+                                      style: AppTextStyles.body(
+                                        color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ],
                         ),
@@ -541,6 +556,33 @@ class _AddEmployeeDialogState extends State<AddEmployeeDialog> {
                                 return DropdownMenuItem(value: s, child: Text(s, style: AppTextStyles.body()));
                               }).toList(),
                               onChanged: (val) => setState(() => _status = val!),
+                            ),
+                          ],
+                        ),
+                      ),
+
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                        decoration: BoxDecoration(
+                          color: isDark ? AppColors.darkInputFill : AppColors.lightInputFill,
+                          borderRadius: AppDimensions.roundedMedium,
+                          border: Border.all(
+                            color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                          ),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Icon(Icons.info_outline, size: 15, color: AppColors.info),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'Creates a directory profile only. Firebase Auth login credentials must be provisioned separately through an authorized admin process.',
+                                style: AppTextStyles.caption(
+                                  color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                                ),
+                              ),
                             ),
                           ],
                         ),

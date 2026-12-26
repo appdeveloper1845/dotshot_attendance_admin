@@ -1,152 +1,118 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
+import 'package:get/get.dart' hide ScreenType;
 import '../../../app/theme/app_colors.dart';
 import '../../../app/theme/app_dimensions.dart';
 import '../../../app/theme/app_text_styles.dart';
 import '../../../core/responsive/screen_type.dart';
 import '../../../models/leave_request.dart';
-import '../../../repositories/leave_repository.dart';
 import '../../../widgets/common/action_button.dart';
 import '../../../widgets/common/employee_avatar.dart';
 import '../../../widgets/common/empty_state.dart';
 import '../../../widgets/common/search_input.dart';
 import '../../../widgets/common/shimmer_loading.dart';
 import '../../../widgets/common/status_badge.dart';
+import '../controllers/leave_controller.dart';
 import '../widgets/leave_action_dialog.dart';
-import '../../../core/services/auth_service.dart';
 
-class LeaveRequestsScreen extends StatefulWidget {
-  final LeaveRepository leaveRepo;
-  final AuthService? authService;
+/// Pure GetX Leave Requests screen. Contains ZERO legacy ChangeNotifier dependencies.
+class LeaveRequestsScreen extends StatelessWidget {
+  final LeaveController? controller;
 
-  const LeaveRequestsScreen({
-    super.key,
-    required this.leaveRepo,
-    this.authService,
-  });
+  const LeaveRequestsScreen({super.key, this.controller});
 
-  @override
-  State<LeaveRequestsScreen> createState() => _LeaveRequestsScreenState();
-}
-
-class _LeaveRequestsScreenState extends State<LeaveRequestsScreen> {
-  void _openConfirmDialog(LeaveRequest request, bool isApprove) {
-    final currentAdmin = widget.authService?.currentUser;
+  void _openConfirmDialog(
+    BuildContext context,
+    LeaveController ctrl,
+    LeaveRequest request,
+    bool isApprove,
+  ) {
     final messenger = ScaffoldMessenger.of(context);
     showDialog(
       context: context,
-      builder: (context) => LeaveActionDialog(
+      builder: (_) => LeaveActionDialog(
         request: request,
         isApprove: isApprove,
         onConfirm: (remarks) async {
-          try {
-            if (isApprove) {
-              await widget.leaveRepo.approveRequest(
-                request.id,
-                adminRemarks: remarks.isNotEmpty ? remarks : 'Approved by Admin',
-                adminUid: currentAdmin?.id ?? 'admin',
-                adminName: currentAdmin?.name ?? 'Administrator',
-              );
-            } else {
-              await widget.leaveRepo.rejectRequest(
-                request.id,
-                adminRemarks: remarks.isNotEmpty ? remarks : 'Declined by Admin',
-                adminUid: currentAdmin?.id ?? 'admin',
-                adminName: currentAdmin?.name ?? 'Administrator',
-              );
-            }
-            messenger.showSnackBar(
-              SnackBar(
-                backgroundColor: isApprove ? AppColors.success : AppColors.error,
-                content: Text(
-                  'Leave request for ${request.employeeName} has been ${isApprove ? 'approved' : 'rejected'}.',
-                  style: AppTextStyles.body(color: Colors.white),
-                ),
+          final res = isApprove
+              ? await ctrl.approveRequest(request, adminRemarks: remarks)
+              : await ctrl.rejectRequest(request, adminRemarks: remarks);
+
+          messenger.showSnackBar(
+            SnackBar(
+              backgroundColor: res.ok
+                  ? (isApprove ? AppColors.success : AppColors.error)
+                  : AppColors.error,
+              content: Text(
+                res.message,
+                style: AppTextStyles.body(color: Colors.white),
               ),
-            );
-          } catch (e) {
-            messenger.showSnackBar(
-              SnackBar(
-                backgroundColor: AppColors.error,
-                content: Text(
-                  'Failed to process leave: $e',
-                  style: AppTextStyles.body(color: Colors.white),
-                ),
-              ),
-            );
-          }
+            ),
+          );
         },
       ),
     );
   }
 
   @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        widget.leaveRepo.initStream();
-      }
-    });
-  }
-
-  @override
-  void didUpdateWidget(covariant LeaveRequestsScreen oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.leaveRepo != widget.leaveRepo) {
-      widget.leaveRepo.initStream();
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
+    final ctrl = controller ?? LeaveController.to;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final isMobile = ResponsiveBreakpoints.isMobile(context);
-    final repo = widget.leaveRepo;
 
-    return ListenableBuilder(
-      listenable: repo,
-      builder: (context, _) {
-        if (repo.isLoading && repo.allRequests.isEmpty) {
-          return const LeaveRequestsSkeleton();
-        }
+    return Obx(() {
+      if (ctrl.isLoading.value && ctrl.allRequests.isEmpty) {
+        return const LeaveRequestsSkeleton();
+      }
 
-        if (repo.errorMessage != null && repo.allRequests.isEmpty) {
-          return Center(
-            child: Padding(
-              padding: const EdgeInsets.all(40),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.error_outline, color: AppColors.error, size: 48),
-                  const SizedBox(height: 16),
-                  Text(
-                    'Failed to load leave requests',
-                    style: AppTextStyles.h3(
-                      color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                    ),
+      final errorMsg = ctrl.errorMessage.value;
+      if (errorMsg != null && ctrl.allRequests.isEmpty) {
+        return Center(
+          child: Padding(
+            padding: const EdgeInsets.all(40),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  Icons.error_outline,
+                  color: AppColors.error,
+                  size: 48,
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'Failed to load leave requests',
+                  style: AppTextStyles.h3(
+                    color: isDark
+                        ? AppColors.darkTextPrimary
+                        : AppColors.lightTextPrimary,
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    repo.errorMessage!,
-                    textAlign: TextAlign.center,
-                    style: AppTextStyles.body(color: AppColors.error),
-                  ),
-                  const SizedBox(height: 20),
-                  ActionButton(
-                    icon: Icons.refresh,
-                    text: 'Retry',
-                    variant: ButtonVariant.primary,
-                    onPressed: () => repo.refresh(),
-                  ),
-                ],
-              ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  errorMsg,
+                  textAlign: TextAlign.center,
+                  style: AppTextStyles.body(color: AppColors.error),
+                ),
+                const SizedBox(height: 20),
+                ActionButton(
+                  icon: Icons.refresh,
+                  text: 'Retry',
+                  variant: ButtonVariant.primary,
+                  onPressed: ctrl.refreshLeaves,
+                ),
+              ],
             ),
-          );
-        }
+          ),
+        );
+      }
 
-        final requests = repo.requests;
+      final requests = ctrl.filteredRequests;
 
-        return SingleChildScrollView(
+      return RefreshIndicator(
+        color: AppColors.primary,
+        backgroundColor: isDark ? AppColors.darkCard : AppColors.lightCard,
+        onRefresh: ctrl.refreshLeaves,
+        child: SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
           padding: EdgeInsets.symmetric(
             horizontal: isMobile ? 16 : 28,
             vertical: 16,
@@ -154,54 +120,60 @@ class _LeaveRequestsScreenState extends State<LeaveRequestsScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _buildFilterBar(context, isDark, isMobile),
-              if (repo.errorMessage != null) ...[
+              _buildFilterBar(ctrl, isDark, isMobile),
+              if (errorMsg != null) ...[
                 const SizedBox(height: 12),
                 Container(
                   width: double.infinity,
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
                   decoration: BoxDecoration(
-                    color: AppColors.error.withValues(alpha: 0.12),
+                    color: AppColors.errorTint,
                     borderRadius: AppDimensions.roundedSmall,
-                    border: Border.all(color: AppColors.error.withValues(alpha: 0.3)),
+                    border: Border.all(
+                      color: AppColors.error.withValues(alpha: 0.3),
+                    ),
                   ),
                   child: Row(
                     children: [
-                      const Icon(Icons.warning_amber_rounded, color: AppColors.error, size: 20),
+                      const Icon(
+                        Icons.warning_amber_rounded,
+                        color: AppColors.error,
+                        size: 20,
+                      ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          repo.errorMessage!,
+                          errorMsg,
                           style: AppTextStyles.caption(color: AppColors.error),
                         ),
                       ),
                       TextButton(
-                        onPressed: () => repo.refresh(),
-                        child: Text('Retry', style: AppTextStyles.caption(color: AppColors.error, weight: FontWeight.bold)),
+                        onPressed: ctrl.refreshLeaves,
+                        child: Text(
+                          'Retry',
+                          style: AppTextStyles.caption(
+                            color: AppColors.primary,
+                            weight: FontWeight.bold,
+                          ),
+                        ),
                       ),
                     ],
                   ),
                 ),
               ],
-
               SizedBox(height: isMobile ? 14 : 16),
-
-              // Content: List of cards or Empty State
               if (requests.isEmpty)
                 EmptyState(
                   icon: Icons.description_outlined,
                   title: 'No Leave Requests Found',
-                  description: repo.allRequests.isEmpty
-                      ? 'There are currently no leave requests recorded in Firestore.'
+                  description: ctrl.allRequests.isEmpty
+                      ? 'There are currently no leave requests recorded.'
                       : 'There are no leave requests matching your current filters.',
-                  actionText: repo.allRequests.isEmpty ? null : 'Reset Filters',
-                  onAction: repo.allRequests.isEmpty
-                      ? null
-                      : () {
-                          repo.setSearchQuery('');
-                          repo.setStatusFilter('All');
-                          repo.setTypeFilter('All');
-                        },
+                  actionText: ctrl.allRequests.isEmpty ? null : 'Reset Filters',
+                  onAction: ctrl.allRequests.isEmpty ? null : ctrl.resetFilters,
                 )
               else
                 ListView.separated(
@@ -210,23 +182,25 @@ class _LeaveRequestsScreenState extends State<LeaveRequestsScreen> {
                   physics: const NeverScrollableScrollPhysics(),
                   itemCount: requests.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 12),
-                  itemBuilder: (context, index) {
-                    final req = requests[index];
-                    return _buildLeaveCard(context, req, isDark, isMobile);
-                  },
+                  itemBuilder: (context, index) => _buildLeaveCard(
+                    context,
+                    ctrl,
+                    requests[index],
+                    isDark,
+                  ),
                 ),
             ],
           ),
-        );
-      },
-    );
+        ),
+      );
+    });
   }
 
-
-
-  Widget _buildFilterBar(BuildContext context, bool isDark, bool isMobile) {
-    final repo = widget.leaveRepo;
-
+  Widget _buildFilterBar(
+    LeaveController ctrl,
+    bool isDark,
+    bool isMobile,
+  ) {
     final searchField = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -243,8 +217,8 @@ class _LeaveRequestsScreenState extends State<LeaveRequestsScreen> {
         const SizedBox(height: 6),
         SearchInput(
           hintText: 'Search employee, ID or reason...',
-          initialValue: repo.searchQuery,
-          onChanged: repo.setSearchQuery,
+          initialValue: ctrl.searchQuery.value,
+          onChanged: ctrl.setSearchQuery,
         ),
       ],
     );
@@ -264,17 +238,21 @@ class _LeaveRequestsScreenState extends State<LeaveRequestsScreen> {
         ),
         const SizedBox(height: 6),
         _buildDropdown(
-          context,
           isDark,
           width: isMobile ? null : 160,
-          value: repo.statusFilter,
+          value: ctrl.statusFilter.value,
           items: const ['All', 'Pending', 'Approved', 'Rejected'],
           onChanged: (val) {
-            if (val != null) repo.setStatusFilter(val);
+            if (val != null) ctrl.setStatusFilter(val);
           },
         ),
       ],
     );
+
+    final typeItems = ctrl.availableLeaveTypes;
+    final currentType = typeItems.contains(ctrl.typeFilter.value)
+        ? ctrl.typeFilter.value
+        : 'All';
 
     final typeDropdown = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -291,19 +269,12 @@ class _LeaveRequestsScreenState extends State<LeaveRequestsScreen> {
         ),
         const SizedBox(height: 6),
         _buildDropdown(
-          context,
           isDark,
-          width: isMobile ? null : 180,
-          value: repo.typeFilter,
-          items: const [
-            'All',
-            'Personal Work',
-            'Medical Leave',
-            'Casual Leave',
-            'Vacation',
-          ],
+          width: isMobile ? null : 185,
+          value: currentType,
+          items: typeItems,
           onChanged: (val) {
-            if (val != null) repo.setTypeFilter(val);
+            if (val != null) ctrl.setTypeFilter(val);
           },
         ),
       ],
@@ -340,7 +311,6 @@ class _LeaveRequestsScreenState extends State<LeaveRequestsScreen> {
   }
 
   Widget _buildDropdown(
-    BuildContext context,
     bool isDark, {
     required String value,
     required List<String> items,
@@ -364,37 +334,41 @@ class _LeaveRequestsScreenState extends State<LeaveRequestsScreen> {
           isExpanded: true,
           icon: Icon(
             Icons.keyboard_arrow_down,
-            color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+            color: isDark
+                ? AppColors.darkTextSecondary
+                : AppColors.lightTextSecondary,
           ),
           dropdownColor: isDark ? AppColors.darkCard : AppColors.lightCard,
           style: AppTextStyles.body(
-            color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+            color: isDark
+                ? AppColors.darkTextPrimary
+                : AppColors.lightTextPrimary,
           ),
-          items: items.map((item) {
-            return DropdownMenuItem<String>(
-              value: item,
-              child: Text(item),
-            );
-          }).toList(),
+          items: items
+              .map(
+                (item) => DropdownMenuItem<String>(
+                  value: item,
+                  child: Text(item, maxLines: 1, overflow: TextOverflow.ellipsis),
+                ),
+              )
+              .toList(),
           onChanged: onChanged,
         ),
       ),
     );
 
-    if (width != null) {
-      return SizedBox(width: width, child: container);
-    }
-    return container;
+    return width != null ? SizedBox(width: width, child: container) : container;
   }
 
   Widget _buildLeaveCard(
     BuildContext context,
+    LeaveController ctrl,
     LeaveRequest req,
     bool isDark,
-    bool isMobile,
   ) {
     final cardBg = isDark ? AppColors.darkCard : AppColors.lightCard;
     final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final isProcessing = ctrl.processingIds.contains(req.id);
 
     return Container(
       padding: const EdgeInsets.all(AppDimensions.space20),
@@ -406,45 +380,56 @@ class _LeaveRequestsScreenState extends State<LeaveRequestsScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Header: Employee, ID, Status
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  EmployeeAvatar(initials: req.initials, size: 40),
-                  const SizedBox(width: 12),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        req.employeeName,
-                        style: AppTextStyles.bodyMedium(
-                          color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                          weight: FontWeight.w700,
-                        ),
+              Expanded(
+                child: Row(
+                  children: [
+                    EmployeeAvatar(
+                      initials: req.initials,
+                      photoUrl: req.photoUrl,
+                      size: 40,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            req.employeeName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTextStyles.bodyMedium(
+                              color: isDark
+                                  ? AppColors.darkTextPrimary
+                                  : AppColors.lightTextPrimary,
+                              weight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            req.employeeId,
+                            style: AppTextStyles.caption(
+                              color: isDark
+                                  ? AppColors.darkTextMuted
+                                  : AppColors.lightTextMuted,
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        req.employeeId,
-                        style: AppTextStyles.caption(
-                          color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
+                    ),
+                  ],
+                ),
               ),
+              const SizedBox(width: 8),
               StatusBadge.fromStatus(req.status, style: BadgeStyle.pill),
             ],
           ),
-
           const SizedBox(height: 14),
           const Divider(height: 1),
           const SizedBox(height: 14),
-
-          // Details Grid
           Wrap(
             spacing: 24,
             runSpacing: 10,
@@ -455,15 +440,12 @@ class _LeaveRequestsScreenState extends State<LeaveRequestsScreen> {
               _buildMetaItem('APPLIED', req.appliedTime, isDark),
             ],
           ),
-
           const SizedBox(height: 12),
-
-          // Reason Box
           Container(
             width: double.infinity,
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF131A29) : const Color(0xFFF1F5F9),
+              color: isDark ? AppColors.darkInputFill : AppColors.lightInputFill,
               borderRadius: AppDimensions.roundedSmall,
             ),
             child: Column(
@@ -472,7 +454,9 @@ class _LeaveRequestsScreenState extends State<LeaveRequestsScreen> {
                 Text(
                   'Reason:',
                   style: AppTextStyles.caption(
-                    color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                    color: isDark
+                        ? AppColors.darkTextMuted
+                        : AppColors.lightTextMuted,
                     weight: FontWeight.w600,
                   ),
                 ),
@@ -480,14 +464,14 @@ class _LeaveRequestsScreenState extends State<LeaveRequestsScreen> {
                 Text(
                   req.reason,
                   style: AppTextStyles.body(
-                    color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                    color: isDark
+                        ? AppColors.darkTextSecondary
+                        : AppColors.lightTextSecondary,
                   ),
                 ),
               ],
             ),
           ),
-
-          // Admin remarks if available
           if (req.adminRemarks != null && req.adminRemarks!.trim().isNotEmpty) ...[
             const SizedBox(height: 10),
             Container(
@@ -495,10 +479,12 @@ class _LeaveRequestsScreenState extends State<LeaveRequestsScreen> {
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
                 color: req.isApproved
-                    ? AppColors.success.withValues(alpha: 0.08)
+                    ? AppColors.successTint
                     : (req.isRejected
-                        ? AppColors.error.withValues(alpha: 0.08)
-                        : (isDark ? const Color(0xFF131A29) : const Color(0xFFF1F5F9))),
+                        ? AppColors.errorTint
+                        : (isDark
+                            ? AppColors.darkInputFill
+                            : AppColors.lightInputFill)),
                 borderRadius: AppDimensions.roundedSmall,
                 border: Border.all(
                   color: req.isApproved
@@ -514,18 +500,24 @@ class _LeaveRequestsScreenState extends State<LeaveRequestsScreen> {
                   Icon(
                     req.isApproved
                         ? Icons.check_circle_outline
-                        : (req.isRejected ? Icons.cancel_outlined : Icons.info_outline),
+                        : (req.isRejected
+                            ? Icons.cancel_outlined
+                            : Icons.info_outline),
                     size: 16,
                     color: req.isApproved
                         ? AppColors.success
-                        : (req.isRejected ? AppColors.error : AppColors.primary),
+                        : (req.isRejected
+                            ? AppColors.error
+                            : AppColors.primary),
                   ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       'Admin remarks: ${req.adminRemarks}',
                       style: AppTextStyles.bodySmall(
-                        color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                        color: isDark
+                            ? AppColors.darkTextSecondary
+                            : AppColors.lightTextSecondary,
                         weight: FontWeight.w500,
                       ),
                     ),
@@ -534,25 +526,27 @@ class _LeaveRequestsScreenState extends State<LeaveRequestsScreen> {
               ),
             ),
           ],
-
-          // Action buttons if status is Pending
-          if (req.isPending) ...[
+          if (req.isPending && ctrl.canProcessLeaves) ...[
             const SizedBox(height: 16),
             Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
                 ActionButton(
                   icon: Icons.cancel_outlined,
-                  text: 'Reject',
+                  text: isProcessing ? 'Working...' : 'Reject',
                   variant: ButtonVariant.danger,
-                  onPressed: () => _openConfirmDialog(req, false),
+                  onPressed: isProcessing
+                      ? null
+                      : () => _openConfirmDialog(context, ctrl, req, false),
                 ),
                 const SizedBox(width: 12),
                 ActionButton(
                   icon: Icons.check_circle_outline,
-                  text: 'Approve',
+                  text: isProcessing ? 'Working...' : 'Approve',
                   variant: ButtonVariant.primary,
-                  onPressed: () => _openConfirmDialog(req, true),
+                  onPressed: isProcessing
+                      ? null
+                      : () => _openConfirmDialog(context, ctrl, req, true),
                 ),
               ],
             ),
@@ -578,7 +572,9 @@ class _LeaveRequestsScreenState extends State<LeaveRequestsScreen> {
         Text(
           value,
           style: AppTextStyles.bodySmall(
-            color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+            color: isDark
+                ? AppColors.darkTextPrimary
+                : AppColors.lightTextPrimary,
             weight: FontWeight.w500,
           ),
         ),
