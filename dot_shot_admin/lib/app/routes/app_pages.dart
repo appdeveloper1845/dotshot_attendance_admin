@@ -8,6 +8,8 @@ import '../../features/chat/controllers/chat_controller.dart';
 import '../../features/chat/screens/chat_screen.dart';
 import '../../features/eod_reports/controllers/eod_report_controller.dart';
 import '../../features/eod_reports/screens/eod_reports_screen.dart';
+import '../../features/late_arrivals/controllers/late_arrival_controller.dart';
+import '../../features/late_arrivals/screens/late_arrival_notices_screen.dart';
 import '../../features/leave_requests/controllers/leave_controller.dart';
 import '../../features/leave_requests/screens/leave_requests_screen.dart';
 import '../../features/notifications/controllers/notification_controller.dart';
@@ -88,6 +90,20 @@ class AppPages {
         child: LeaveRequestsScreen(
           controller: Get.isRegistered<LeaveController>()
               ? LeaveController.to
+              : null,
+        ),
+      ),
+      transition: Transition.rightToLeftWithFade,
+    ),
+    GetPage(
+      name: AppRoutes.lateArrivals,
+      middlewares: [AuthMiddleware()],
+      page: () => _SectionModalRouteScaffold(
+        title: 'Late Arrivals',
+        subtitle: 'Review, approve and respond to employee late-arrival messages',
+        child: LateArrivalNoticesScreen(
+          controller: Get.isRegistered<LateArrivalController>()
+              ? LateArrivalController.to
               : null,
         ),
       ),

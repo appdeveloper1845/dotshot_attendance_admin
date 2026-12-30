@@ -15,6 +15,8 @@ import '../features/employees/screens/employees_screen.dart';
 import '../features/employees/widgets/add_employee_dialog.dart';
 import '../features/eod_reports/controllers/eod_report_controller.dart';
 import '../features/eod_reports/screens/eod_reports_screen.dart';
+import '../features/late_arrivals/controllers/late_arrival_controller.dart';
+import '../features/late_arrivals/screens/late_arrival_notices_screen.dart';
 import '../features/leave_requests/controllers/leave_controller.dart';
 import '../features/leave_requests/screens/leave_requests_screen.dart';
 import '../features/notifications/controllers/notification_controller.dart';
@@ -305,6 +307,12 @@ class _AdminPanelShellState extends State<AdminPanelShell> {
           authService: widget.authService,
           onNavigateToSection: shell.openSectionFromProfile,
         );
+      case 10:
+        return LateArrivalNoticesScreen(
+          controller: Get.isRegistered<LateArrivalController>()
+              ? LateArrivalController.to
+              : null,
+        );
       default:
         return DashboardScreen(
           controller: Get.isRegistered<DashboardController>()
@@ -333,6 +341,9 @@ class _AdminPanelShellState extends State<AdminPanelShell> {
       final leaveCount = Get.isRegistered<LeaveController>()
           ? LeaveController.to.pendingCount
           : 0;
+      final lateArrivalCount = Get.isRegistered<LateArrivalController>()
+          ? LateArrivalController.to.pendingCount
+          : 0;
       final chatCount = Get.isRegistered<ChatController>()
           ? ChatController.to.totalUnreadCount
           : 0;
@@ -358,6 +369,7 @@ class _AdminPanelShellState extends State<AdminPanelShell> {
                       selectedIndex: selectedIndex,
                       onItemSelected: shell.selectIndex,
                       leaveBadgeCount: leaveCount,
+                      lateArrivalBadgeCount: lateArrivalCount,
                       notificationBadgeCount: notifCount,
                       chatBadgeCount: chatCount,
                       currentUser: currentUser,
@@ -367,6 +379,7 @@ class _AdminPanelShellState extends State<AdminPanelShell> {
                       selectedIndex: selectedIndex,
                       onItemSelected: shell.selectIndex,
                       leaveBadgeCount: leaveCount,
+                      lateArrivalBadgeCount: lateArrivalCount,
                       notificationBadgeCount: notifCount,
                       chatBadgeCount: chatCount,
                       currentUser: currentUser,

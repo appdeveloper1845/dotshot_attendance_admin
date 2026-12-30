@@ -1,5 +1,34 @@
 const functions = require("firebase-functions");
 const admin = require("firebase-admin");
+const {
+  isValidNotificationType,
+  isStaleTokenError,
+  collectUniqueValidTokens,
+  shouldDispatchNotification,
+  canClaimDispatch,
+  canReviewLeave,
+} = require("./lib/fcm_dispatch_helpers");
+const {
+  resolveEodHours,
+  resolveLeaveDates,
+  formatLeaveDateRange,
+} = require("./lib/schema_compat");
+const {
+  STANDARD_WORKING_MINUTES,
+  getOfficeConfig,
+  getIstDateKey: getAuthorityIstDateKey,
+  formatDurationHoursMinutes,
+  formatOvertime,
+  calculateFinalStatus,
+  calculateOvertimeMinutes,
+  isProtectedAutoCheckout,
+  isCompanyCalendarRecord,
+  validateCheckInState,
+  validateCheckOutState,
+  validateGeofence,
+  closeBreaksAndComputeMinutes,
+  buildEmployeeIdPrefix,
+} = require("./lib/attendance_authority_helpers");
 
 if (!admin.apps.length) {
   admin.initializeApp();
@@ -161,6 +190,69 @@ async function recordAdminNotification({
 }
 
 /**
+ * Atomically claims a notification document for FCM dispatch inside a Firestore
+ * transaction so concurrent Cloud Function deliveries cannot send duplicates.
+ */
+async function claimNotificationDispatch(db, docRef, notificationId) {
+  return db.runTransaction(async (tx) => {
+    const freshSnap = await tx.get(docRef);
+    const freshData = freshSnap.exists ? freshSnap.data() || {} : null;
+    if (!canClaimDispatch(notificationId, freshData)) {
+      return false;
+    }
+    tx.set(
+      docRef,
+      {
+        fcmDispatchStatus: "sending",
+        fcmDispatchStartedAt: admin.firestore.FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+    return true;
+  });
+}
+
+function recordUserFieldTokenSource(map, token, docRef, fieldName, isArray) {
+  const clean = typeof token === "string" ? token.trim() : "";
+  if (clean.length <= 10) return;
+  if (!map.has(clean)) map.set(clean, []);
+  map.get(clean).push({ ref: docRef, field: fieldName, isArray });
+}
+
+async function cleanupStaleTokens(tokens, response, tokenDocRefs, userFieldTokenSources) {
+  if (!response || response.failureCount <= 0) return;
+  const cleanupPromises = [];
+  response.responses.forEach((resp, idx) => {
+    if (resp.success) return;
+    const errCode = resp.error ? resp.error.code : "unknown";
+    const failedToken = tokens[idx];
+    console.warn(`[FCM] Failed to send to token index ${idx} (${errCode})`);
+    if (!isStaleTokenError(errCode)) return;
+
+    const subDocRefs = tokenDocRefs.get(failedToken) || [];
+    for (const docRef of subDocRefs) {
+      cleanupPromises.push(docRef.delete().catch(() => {}));
+    }
+
+    const fieldSources = userFieldTokenSources.get(failedToken) || [];
+    for (const src of fieldSources) {
+      const update = src.isArray
+        ? { [src.field]: admin.firestore.FieldValue.arrayRemove(failedToken) }
+        : { [src.field]: null };
+      cleanupPromises.push(src.ref.update(update).catch(() => {}));
+    }
+  });
+  await Promise.all(cleanupPromises);
+}
+
+function addSubDocTokenRef(map, token, docRef) {
+  const clean = typeof token === "string" ? token.trim() : "";
+  if (clean.length <= 10) return;
+  if (!map.has(clean)) map.set(clean, []);
+  map.get(clean).push(docRef);
+}
+
+/**
  * Cloud Function triggered whenever a new administrative notification is recorded in Firestore.
  * Dispatches high-priority background FCM push notifications to all registered admin devices.
  */
@@ -175,9 +267,18 @@ exports.sendAdminNotification = functions.firestore
       return null;
     }
 
+    if (!shouldDispatchNotification(notificationId, data)) {
+      console.log(`[FCM] Notification ${notificationId} already dispatched. Skipping duplicate.`);
+      return null;
+    }
+
     const title = data.title || "Admin Notification";
     const message = data.message || data.description || "New update in Attendance System";
     const type = data.type || "system";
+    if (!isValidNotificationType(type)) {
+      console.warn(`[FCM] Rejected unsupported admin notification type "${type}" (${notificationId}).`);
+      return null;
+    }
     const eventType = data.eventType || type;
     const targetPage = data.targetPage || type;
     const userId = data.userId || "";
@@ -189,11 +290,18 @@ exports.sendAdminNotification = functions.firestore
       return null;
     }
 
+    const db = admin.firestore();
+    const claimed = await claimNotificationDispatch(db, snap.ref, notificationId);
+    if (!claimed) {
+      console.log(`[FCM] Notification ${notificationId} already claimed/dispatched concurrently. Skipping.`);
+      return null;
+    }
+
     console.log(`[FCM] Processing new admin notification: [${type}/${eventType}] "${title}" (ID: ${notificationId})`);
 
-    const db = admin.firestore();
     const tokenSet = new Set();
-    const tokenDocRefs = new Map(); // token -> DocumentReference for cleanup
+    const tokenDocRefs = new Map(); // token -> DocumentReference[]
+    const userFieldTokenSources = new Map(); // token -> {ref, field, isArray}[]
 
     try {
       // 1. Collect tokens from `admin_tokens` collection
@@ -201,8 +309,9 @@ exports.sendAdminNotification = functions.firestore
       for (const doc of adminTokensSnap.docs) {
         const tokenVal = doc.data().token;
         if (tokenVal && typeof tokenVal === "string" && tokenVal.trim().length > 10) {
-          tokenSet.add(tokenVal.trim());
-          tokenDocRefs.set(tokenVal.trim(), doc.ref);
+          const clean = tokenVal.trim();
+          tokenSet.add(clean);
+          addSubDocTokenRef(tokenDocRefs, clean, doc.ref);
         }
       }
 
@@ -213,8 +322,9 @@ exports.sendAdminNotification = functions.firestore
         for (const tDoc of tokensSnap.docs) {
           const tVal = tDoc.data().token;
           if (tVal && typeof tVal === "string" && tVal.trim().length > 10) {
-            tokenSet.add(tVal.trim());
-            tokenDocRefs.set(tVal.trim(), tDoc.ref);
+            const clean = tVal.trim();
+            tokenSet.add(clean);
+            addSubDocTokenRef(tokenDocRefs, clean, tDoc.ref);
           }
         }
       }
@@ -224,21 +334,34 @@ exports.sendAdminNotification = functions.firestore
       for (const uDoc of usersSnap.docs) {
         const uData = uDoc.data();
         if (uData.fcmToken && typeof uData.fcmToken === "string") {
-          tokenSet.add(uData.fcmToken.trim());
+          const clean = uData.fcmToken.trim();
+          tokenSet.add(clean);
+          recordUserFieldTokenSource(userFieldTokenSources, clean, uDoc.ref, "fcmToken", false);
         }
         if (Array.isArray(uData.fcmTokens)) {
           for (const tok of uData.fcmTokens) {
             if (tok && typeof tok === "string") {
-              tokenSet.add(tok.trim());
+              const clean = tok.trim();
+              tokenSet.add(clean);
+              recordUserFieldTokenSource(userFieldTokenSources, clean, uDoc.ref, "fcmTokens", true);
             }
           }
         }
       }
 
-      const tokens = Array.from(tokenSet);
+      const tokens = collectUniqueValidTokens(Array.from(tokenSet));
 
       if (tokens.length === 0) {
         console.log(`[FCM] No registered Admin FCM tokens found for notification: ${notificationId}. Ensure admin device is logged in.`);
+        await snap.ref.set(
+          {
+            fcmDispatchStatus: "sent",
+            fcmDispatchedAt: admin.firestore.FieldValue.serverTimestamp(),
+            fcmSuccessCount: 0,
+            fcmFailureCount: 0,
+          },
+          { merge: true }
+        ).catch(() => {});
         return null;
       }
 
@@ -302,33 +425,29 @@ exports.sendAdminNotification = functions.firestore
 
       console.log(`[FCM] Send result for ${notificationId}: ${response.successCount} succeeded, ${response.failureCount} failed.`);
 
-      // Clean up invalid / unregistered tokens automatically
-      if (response.failureCount > 0) {
-        const cleanupPromises = [];
-        response.responses.forEach((resp, idx) => {
-          if (!resp.success) {
-            const errCode = resp.error ? resp.error.code : "unknown";
-            const failedToken = tokens[idx];
-            console.warn(`[FCM] Failed to send to token index ${idx} (${errCode})`);
+      // Mark notification as dispatched for idempotency against trigger retries
+      await snap.ref.set(
+        {
+          fcmDispatchStatus: "sent",
+          fcmDispatchedAt: admin.firestore.FieldValue.serverTimestamp(),
+          fcmSuccessCount: response.successCount,
+          fcmFailureCount: response.failureCount,
+        },
+        { merge: true }
+      ).catch(() => {});
 
-            if (
-              errCode === "messaging/invalid-registration-token" ||
-              errCode === "messaging/registration-token-not-registered"
-            ) {
-              const docRef = tokenDocRefs.get(failedToken);
-              if (docRef) {
-                console.log(`[FCM] Cleaning up stale token from Firestore.`);
-                cleanupPromises.push(docRef.delete().catch(() => { }));
-              }
-            }
-          }
-        });
-        await Promise.all(cleanupPromises);
-      }
+      await cleanupStaleTokens(tokens, response, tokenDocRefs, userFieldTokenSources);
 
       return null;
     } catch (error) {
       console.error(`[FCM] Critical error during FCM dispatch for ${notificationId}:`, error);
+      await snap.ref.set(
+        {
+          fcmDispatchStatus: "failed",
+          fcmLastError: String(error && error.message ? error.message : error).slice(0, 200),
+        },
+        { merge: true }
+      ).catch(() => {});
       return null;
     }
   });
@@ -348,16 +467,32 @@ exports.sendUserNotification = functions.firestore
       return null;
     }
 
+    if (!shouldDispatchNotification(notificationId, data)) {
+      console.log(`[FCM] User notification ${notificationId} already dispatched. Skipping duplicate.`);
+      return null;
+    }
+
     const title = data.title || "Attendance Notification";
     const message = data.message || data.body || "New update regarding your attendance or task";
     const type = data.type || "system";
+    if (!isValidNotificationType(type)) {
+      console.warn(`[FCM] Rejected unsupported user notification type "${type}" (${notificationId}).`);
+      return null;
+    }
     const targetPage = data.targetPage || (data.data && data.data.targetPage) || type;
+
+    const db = admin.firestore();
+    const claimed = await claimNotificationDispatch(db, snap.ref, notificationId);
+    if (!claimed) {
+      console.log(`[FCM] User notification ${notificationId} already claimed/dispatched concurrently. Skipping.`);
+      return null;
+    }
 
     console.log(`[FCM] Processing user notification for ${userId}: [${type}] "${title}" (ID: ${notificationId})`);
 
-    const db = admin.firestore();
     const tokenSet = new Set();
     const tokenDocRefs = new Map();
+    const userFieldTokenSources = new Map();
 
     try {
       // 1. Fetch user document for fcmToken / fcmTokens
@@ -365,12 +500,16 @@ exports.sendUserNotification = functions.firestore
       if (userDoc.exists) {
         const uData = userDoc.data();
         if (uData.fcmToken && typeof uData.fcmToken === "string" && uData.fcmToken.trim().length > 10) {
-          tokenSet.add(uData.fcmToken.trim());
+          const clean = uData.fcmToken.trim();
+          tokenSet.add(clean);
+          recordUserFieldTokenSource(userFieldTokenSources, clean, userDoc.ref, "fcmToken", false);
         }
         if (Array.isArray(uData.fcmTokens)) {
           for (const tok of uData.fcmTokens) {
             if (tok && typeof tok === "string" && tok.trim().length > 10) {
-              tokenSet.add(tok.trim());
+              const clean = tok.trim();
+              tokenSet.add(clean);
+              recordUserFieldTokenSource(userFieldTokenSources, clean, userDoc.ref, "fcmTokens", true);
             }
           }
         }
@@ -381,14 +520,24 @@ exports.sendUserNotification = functions.firestore
       for (const tDoc of userTokensSnap.docs) {
         const tVal = tDoc.data().token;
         if (tVal && typeof tVal === "string" && tVal.trim().length > 10) {
-          tokenSet.add(tVal.trim());
-          tokenDocRefs.set(tVal.trim(), tDoc.ref);
+          const clean = tVal.trim();
+          tokenSet.add(clean);
+          addSubDocTokenRef(tokenDocRefs, clean, tDoc.ref);
         }
       }
 
-      const tokens = Array.from(tokenSet);
+      const tokens = collectUniqueValidTokens(Array.from(tokenSet));
       if (tokens.length === 0) {
         console.log(`[FCM] No active device tokens found for user ${userId}.`);
+        await snap.ref.set(
+          {
+            fcmDispatchStatus: "sent",
+            fcmDispatchedAt: admin.firestore.FieldValue.serverTimestamp(),
+            fcmSuccessCount: 0,
+            fcmFailureCount: 0,
+          },
+          { merge: true }
+        ).catch(() => {});
         return null;
       }
 
@@ -444,28 +593,28 @@ exports.sendUserNotification = functions.firestore
       const response = await admin.messaging().sendEachForMulticast(payload);
       console.log(`[FCM] User notification result for ${notificationId}: ${response.successCount} succeeded, ${response.failureCount} failed.`);
 
-      // Clean up invalid tokens
-      if (response.failureCount > 0) {
-        const cleanupPromises = [];
-        response.responses.forEach((resp, idx) => {
-          if (!resp.success) {
-            const errCode = resp.error ? resp.error.code : "unknown";
-            const failedToken = tokens[idx];
-            if (
-              errCode === "messaging/invalid-registration-token" ||
-              errCode === "messaging/registration-token-not-registered"
-            ) {
-              const docRef = tokenDocRefs.get(failedToken);
-              if (docRef) cleanupPromises.push(docRef.delete().catch(() => { }));
-            }
-          }
-        });
-        await Promise.all(cleanupPromises);
-      }
+      await snap.ref.set(
+        {
+          fcmDispatchStatus: "sent",
+          fcmDispatchedAt: admin.firestore.FieldValue.serverTimestamp(),
+          fcmSuccessCount: response.successCount,
+          fcmFailureCount: response.failureCount,
+        },
+        { merge: true }
+      ).catch(() => {});
+
+      await cleanupStaleTokens(tokens, response, tokenDocRefs, userFieldTokenSources);
 
       return null;
     } catch (error) {
       console.error(`[FCM] Error dispatching user notification for ${userId}:`, error);
+      await snap.ref.set(
+        {
+          fcmDispatchStatus: "failed",
+          fcmLastError: String(error && error.message ? error.message : error).slice(0, 200),
+        },
+        { merge: true }
+      ).catch(() => {});
       return null;
     }
   });
@@ -627,11 +776,7 @@ exports.onLeaveRequestWritten = functions.firestore
     const status = String(data.status || "").toLowerCase().trim();
     const prevStatus = previous ? String(previous.status || "").toLowerCase().trim() : "";
 
-    const startDate = data.startDate || data.date || "";
-    const endDate = data.endDate || startDate;
-    const dateRange = startDate && endDate && startDate !== endDate
-      ? ` (${startDate} – ${endDate})`
-      : (startDate ? ` (${startDate})` : "");
+    const dateRange = formatLeaveDateRange(data);
 
     // A. New Leave Request (Submitted by employee)
     // ONLY when document is newly created with status 'pending'
@@ -739,7 +884,7 @@ exports.onEodReportWritten = functions.firestore
         profileImageUrl: photoUrl,
         targetPage: "eod_reports",
         dateKey: date,
-        metadata: { reportId, date, hoursWorked: data.hoursWorked || "" },
+        metadata: { reportId, date, hoursWorked: resolveEodHours(data), hours: resolveEodHours(data) },
       });
     } else {
       // B. EOD Updated
@@ -963,3 +1108,456 @@ exports.onUserWritten = functions.firestore
 
     return null;
   });
+
+// =============================================================================
+// SERVER-AUTHORITATIVE CALLABLE FUNCTIONS (PHASE 4)
+// Note: Does NOT introduce any scheduled auto-checkout job.
+// Enable App Check enforcement after enabling Play Integrity/DeviceCheck in
+// Firebase Console by setting ENFORCE_APP_CHECK=true.
+// =============================================================================
+
+async function getCallerRole(db, auth) {
+  if (!auth) return "";
+  if (auth.token && auth.token.role) {
+    return String(auth.token.role).toLowerCase().trim();
+  }
+  const userDoc = await db.collection("users").doc(auth.uid).get();
+  return userDoc.exists
+    ? String(userDoc.data().role || "").toLowerCase().trim()
+    : "";
+}
+
+async function resolveOrRejectEmployeeId(db, uid) {
+  const userDoc = await db.collection("users").doc(uid).get();
+  if (!userDoc.exists) {
+    throw new functions.https.HttpsError("not-found", "User profile not found.");
+  }
+  const data = userDoc.data() || {};
+  const empId = String(data.employeeId || data.empId || "").trim();
+  if (!empId) {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      "Employee ID is not assigned. Call assignEmployeeId first."
+    );
+  }
+  return { empId, userData: data };
+}
+
+function assertAuthAndOptionalAppCheck(context) {
+  if (!context.auth || !context.auth.uid) {
+    throw new functions.https.HttpsError(
+      "unauthenticated",
+      "Authentication is required."
+    );
+  }
+  if (process.env.ENFORCE_APP_CHECK === "true" && !context.app) {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      "Valid Firebase App Check token is required."
+    );
+  }
+}
+
+/**
+ * Assigns a unique, immutable employee ID atomically using `employee_id_registry`.
+ */
+exports.assignEmployeeId = functions.https.onCall(async (data, context) => {
+  assertAuthAndOptionalAppCheck(context);
+  const safeData = data && typeof data === "object" ? data : {};
+  const db = admin.firestore();
+  const uid = context.auth.uid;
+  const userRef = db.collection("users").doc(uid);
+
+  return db.runTransaction(async (tx) => {
+    const userSnap = await tx.get(userRef);
+    if (!userSnap.exists) {
+      throw new functions.https.HttpsError(
+        "not-found",
+        "User profile must exist before assigning an employee ID."
+      );
+    }
+    const existingData = userSnap.data() || {};
+    const status = String(existingData.status || "Active").toLowerCase().trim();
+    if (
+      existingData.disabled === true ||
+      existingData.isActive === false ||
+      ["inactive", "disabled", "deactivated", "suspended", "blocked"].includes(status)
+    ) {
+      throw new functions.https.HttpsError(
+        "permission-denied",
+        "Inactive or disabled accounts cannot be assigned an employee ID."
+      );
+    }
+    const existingEmpId = String(existingData.employeeId || existingData.empId || "").trim();
+
+    // Already assigned a standardized DD* ID: preserve immutability.
+    if (existingEmpId && existingEmpId.startsWith("DD")) {
+      return { employeeId: existingEmpId, assigned: false };
+    }
+
+    const fullName =
+      String(safeData.name || existingData.Username || existingData.name || "").trim();
+    const prefix = buildEmployeeIdPrefix(fullName);
+
+    // Deterministic candidate attempts within transaction to guarantee uniqueness.
+    for (let attempt = 0; attempt < 25; attempt++) {
+      const suffix = String(100 + Math.floor(Math.random() * 9000));
+      const candidate = `${prefix}${suffix}`;
+      const regRef = db.collection("employee_id_registry").doc(candidate);
+      const regSnap = await tx.get(regRef);
+      if (!regSnap.exists) {
+        const now = admin.firestore.FieldValue.serverTimestamp();
+        tx.set(regRef, { uid, employeeId: candidate, createdAt: now });
+        tx.set(
+          userRef,
+          {
+            uid,
+            employeeId: candidate,
+            empId: candidate,
+            updatedAt: now,
+          },
+          { merge: true }
+        );
+        return { employeeId: candidate, assigned: true };
+      }
+    }
+
+    throw new functions.https.HttpsError(
+      "aborted",
+      "Could not allocate unique employee ID. Please retry."
+    );
+  });
+});
+
+/**
+ * Server-authoritative attendance check-in using server timestamps and
+ * server-controlled office geofence coordinates.
+ */
+exports.employeeCheckIn = functions.https.onCall(async (data, context) => {
+  assertAuthAndOptionalAppCheck(context);
+  const safeData = data && typeof data === "object" ? data : {};
+  const db = admin.firestore();
+  const uid = context.auth.uid;
+  const { empId, userData } = await resolveOrRejectEmployeeId(db, uid);
+
+  const office = getOfficeConfig();
+  if (!office.configured) {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      office.error || "Office geofence configuration is missing."
+    );
+  }
+  const geo = validateGeofence({
+    userLat: safeData.latitude,
+    userLon: safeData.longitude,
+    officeLat: office.latitude,
+    officeLon: office.longitude,
+    isMocked: safeData.isMocked === true, // Advisory signal only, not proof of genuine GPS.
+    maxMeters: office.maxMeters,
+  });
+
+  if (!geo.valid) {
+    throw new functions.https.HttpsError("failed-precondition", geo.reason);
+  }
+
+  const nowDate = new Date();
+  const dateKey = getAuthorityIstDateKey(nowDate);
+  const attendanceId = `${empId}_${dateKey}`;
+  const attRef = db.collection("attendance").doc(attendanceId);
+
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(attRef);
+    const existing = snap.exists ? snap.data() || {} : null;
+    const state = validateCheckInState(existing, uid);
+    if (!state.allowed) {
+      throw new functions.https.HttpsError("already-exists", state.reason);
+    }
+
+    const serverTs = admin.firestore.FieldValue.serverTimestamp();
+    const record = {
+      uid,
+      userId: uid,
+      employeeId: empId,
+      empId,
+      employeeName: String(userData.Username || userData.name || "Employee").trim(),
+      date: dateKey,
+      checkIn: serverTs,
+      checkInTime: serverTs,
+      checkOut: null,
+      checkOutTime: null,
+      workingHours: "00h 00m",
+      workTime: "00h 00m",
+      status: "Working",
+      latitude: safeData.latitude,
+      longitude: safeData.longitude,
+      checkInLatitude: safeData.latitude,
+      checkInLongitude: safeData.longitude,
+      locationVerified: true,
+      geofenceDistanceMeters: Math.round(geo.distanceMeters * 10) / 10,
+      mockLocationSignal: safeData.isMocked === true,
+      breaks: [],
+      breakSessions: [],
+      isOnBreak: false,
+      standardWorkingMinutes: STANDARD_WORKING_MINUTES,
+      breakMinutes: 0,
+      totalBreakMinutes: 0,
+      extraTimeMinutes: 0,
+      overtimeMinutes: 0,
+      extraTime: "+00h 00m",
+      officeStartTime: "10:30 AM",
+      officeEndTime: "07:00 PM",
+      createdAt: serverTs,
+      updatedAt: serverTs,
+    };
+
+    tx.set(attRef, record, { merge: true });
+    return {
+      success: true,
+      attendanceId,
+      date: dateKey,
+      distanceMeters: geo.distanceMeters,
+    };
+  });
+});
+
+/**
+ * Server-authoritative attendance check-out computing final FULL DAY / HALF DAY
+ * status and overtime strictly from server timestamps in IST.
+ */
+exports.employeeCheckOut = functions.https.onCall(async (data, context) => {
+  assertAuthAndOptionalAppCheck(context);
+  const safeData = data && typeof data === "object" ? data : {};
+  const db = admin.firestore();
+  const uid = context.auth.uid;
+  const { empId } = await resolveOrRejectEmployeeId(db, uid);
+
+  const office = getOfficeConfig();
+  if (!office.configured) {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      office.error || "Office geofence configuration is missing."
+    );
+  }
+  const geo = validateGeofence({
+    userLat: safeData.latitude,
+    userLon: safeData.longitude,
+    officeLat: office.latitude,
+    officeLon: office.longitude,
+    isMocked: safeData.isMocked === true, // Advisory signal only.
+    maxMeters: office.maxMeters,
+  });
+
+  if (!geo.valid) {
+    throw new functions.https.HttpsError("failed-precondition", geo.reason);
+  }
+
+  const nowDate = new Date();
+  const dateKey = getAuthorityIstDateKey(nowDate);
+  const attendanceId = `${empId}_${dateKey}`;
+  const attRef = db.collection("attendance").doc(attendanceId);
+
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(attRef);
+    const existing = snap.exists ? snap.data() || {} : null;
+    const state = validateCheckOutState(existing, uid);
+    if (!state.allowed) {
+      throw new functions.https.HttpsError("failed-precondition", state.reason);
+    }
+
+    const rawCheckIn = existing.checkInTime || existing.checkIn;
+    const checkInDate =
+      rawCheckIn && typeof rawCheckIn.toDate === "function"
+        ? rawCheckIn.toDate()
+        : new Date(rawCheckIn);
+    if (Number.isNaN(checkInDate.getTime())) {
+      throw new functions.https.HttpsError(
+        "failed-precondition",
+        "Stored check-in timestamp is invalid."
+      );
+    }
+
+    const serverTs = admin.firestore.FieldValue.serverTimestamp();
+    const { closedBreaks, totalBreakMinutes } = closeBreaksAndComputeMinutes(
+      existing.breaks,
+      nowDate,
+      (dt) => admin.firestore.Timestamp.fromDate(dt)
+    );
+
+    const grossMinutes = Math.max(
+      0,
+      Math.floor((nowDate.getTime() - checkInDate.getTime()) / 60000)
+    );
+    const netMinutes = Math.max(0, grossMinutes - totalBreakMinutes);
+    const workingHours = formatDurationHoursMinutes(netMinutes);
+    const finalStatus = calculateFinalStatus(checkInDate, nowDate);
+    const overtimeMinutes = calculateOvertimeMinutes(nowDate);
+    const overtimeStr = formatOvertime(overtimeMinutes);
+
+    tx.update(attRef, {
+      checkOut: serverTs,
+      checkOutTime: serverTs,
+      workingHours,
+      workTime: workingHours,
+      status: finalStatus,
+      isOnBreak: false,
+      breakMinutes: totalBreakMinutes,
+      totalBreakMinutes,
+      breaks: closedBreaks,
+      breakSessions: closedBreaks,
+      extraTimeMinutes: overtimeMinutes,
+      overtimeMinutes,
+      extraTime: overtimeStr,
+      checkOutLatitude: safeData.latitude,
+      checkOutLongitude: safeData.longitude,
+      geofenceCheckoutDistanceMeters: Math.round(geo.distanceMeters * 10) / 10,
+      checkoutMockLocationSignal: safeData.isMocked === true,
+      updatedAt: serverTs,
+    });
+
+    return {
+      success: true,
+      attendanceId,
+      status: finalStatus,
+      workingHours,
+      overtimeMinutes,
+      extraTime: overtimeStr,
+    };
+  });
+});
+
+/**
+ * Authorized Admin/Manager leave decision with atomic attendance sync and
+ * immutable decision audit history under `leave_requests/{id}/history`.
+ */
+exports.reviewLeaveRequest = functions.https.onCall(async (data, context) => {
+  assertAuthAndOptionalAppCheck(context);
+  const safeData = data && typeof data === "object" ? data : {};
+  const db = admin.firestore();
+  const callerRole = await getCallerRole(db, context.auth);
+
+  const requestId = String(safeData.requestId || "").trim();
+  const decision = String(safeData.decision || "").trim();
+  const remarks = String(safeData.remarks || "").trim();
+  if (!requestId || (decision !== "Approved" && decision !== "Rejected")) {
+    throw new functions.https.HttpsError(
+      "invalid-argument",
+      "Valid requestId and decision ('Approved' | 'Rejected') are required."
+    );
+  }
+
+  const leaveRef = db.collection("leave_requests").doc(requestId);
+  const serverTs = admin.firestore.FieldValue.serverTimestamp();
+
+  return db.runTransaction(async (tx) => {
+    // 1. ALL READS FIRST (Firestore requires reads before writes in transactions).
+    const leaveSnap = await tx.get(leaveRef);
+    if (!leaveSnap.exists) {
+      throw new functions.https.HttpsError("not-found", "Leave request not found.");
+    }
+    const leaveData = leaveSnap.data() || {};
+    const targetUid = String(leaveData.userId || leaveData.uid || "").trim();
+
+    const authCheck = canReviewLeave({
+      callerUid: context.auth.uid,
+      callerRole,
+      targetUid,
+    });
+    if (!authCheck.allowed) {
+      throw new functions.https.HttpsError("permission-denied", authCheck.reason);
+    }
+
+    const currentStatus = String(leaveData.status || "").toLowerCase().trim();
+    if (currentStatus !== "pending") {
+      throw new functions.https.HttpsError(
+        "failed-precondition",
+        `Leave request is already finalized (${leaveData.status}).`
+      );
+    }
+
+    const dates = resolveLeaveDates(leaveData);
+    const empId = String(leaveData.employeeId || leaveData.empId || "").trim();
+    const attendanceReads = [];
+    if (empId) {
+      for (const dateKey of dates) {
+        const attRef = db.collection("attendance").doc(`${empId}_${dateKey}`);
+        const attSnap = await tx.get(attRef);
+        attendanceReads.push({ dateKey, attRef, attSnap });
+      }
+    }
+
+    // 2. ALL WRITES AFTER READS.
+    const reviewerName = String(context.auth.token.name || context.auth.token.email || callerRole);
+
+    tx.update(leaveRef, {
+      status: decision,
+      actionBy: context.auth.uid,
+      reviewedBy: reviewerName,
+      adminRemarks: remarks,
+      adminComment: remarks,
+      ...(decision === "Rejected" ? { rejectionReason: remarks } : {}),
+      reviewedAt: serverTs,
+      updatedAt: serverTs,
+      ...(decision === "Approved" ? { approvedAt: serverTs } : { rejectedAt: serverTs }),
+    });
+
+    // Record immutable review history entry
+    const historyRef = leaveRef.collection("history").doc();
+    tx.set(historyRef, {
+      decision,
+      previousStatus: leaveData.status || "Pending",
+      remarks,
+      reviewedByUid: context.auth.uid,
+      reviewedByName: reviewerName,
+      reviewedByRole: callerRole,
+      createdAt: serverTs,
+    });
+
+    for (const { dateKey, attRef, attSnap } of attendanceReads) {
+      const existingAtt = attSnap.exists ? attSnap.data() || {} : null;
+      // Preserve finalized auto-checkout and company calendar events.
+      if (existingAtt && (isProtectedAutoCheckout(existingAtt) || isCompanyCalendarRecord(existingAtt))) {
+        continue;
+      }
+      const hasPunch =
+        existingAtt != null &&
+        (existingAtt.checkInTime != null || existingAtt.checkIn != null);
+
+      if (decision === "Approved") {
+        tx.set(
+          attRef,
+          {
+            employeeId: empId,
+            empId,
+            uid: targetUid,
+            userId: targetUid,
+            date: dateKey,
+            leaveType: leaveData.leaveType || "Leave",
+            leaveStatus: "Approved",
+            leaveReason: remarks || leaveData.reason || "Approved",
+            updatedAt: serverTs,
+            ...(!hasPunch ? { status: "Leave" } : {}),
+          },
+          { merge: true }
+        );
+      } else {
+        tx.set(
+          attRef,
+          {
+            employeeId: empId,
+            empId,
+            uid: targetUid,
+            userId: targetUid,
+            date: dateKey,
+            leaveStatus: "Rejected",
+            rejectionReason: remarks || "Declined",
+            updatedAt: serverTs,
+            ...(!hasPunch ? { status: "Absent" } : {}),
+          },
+          { merge: true }
+        );
+      }
+    }
+
+    return { success: true, requestId, status: decision, dates };
+  });
+});

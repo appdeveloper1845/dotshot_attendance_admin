@@ -14,6 +14,7 @@ class AppConstants {
   static const String navEmployees = 'Employees';
   static const String navAttendance = 'Attendance';
   static const String navLeaveRequests = 'Leave Requests';
+  static const String navLateArrivals = 'Late Arrivals';
   static const String navTasks = 'Tasks';
   static const String navEodReports = 'EOD Reports';
   static const String navMessages = 'Messages';
@@ -37,6 +38,7 @@ class AppConstants {
   static const String colAdminLeaves = 'admin_leaves';
   static const String colPushDispatchQueue = 'push_dispatch_queue';
   static const String colTodayNotes = 'today_notes';
+  static const String colLateArrivalNotices = 'late_arrival_notices';
   static const String colSupportTickets = 'support_tickets';
   static const String colSettings = 'settings';
   static const String colPayroll = 'payroll_records';

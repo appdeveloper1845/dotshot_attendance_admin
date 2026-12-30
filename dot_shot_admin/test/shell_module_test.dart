@@ -108,6 +108,11 @@ void main() {
     );
 
     testWidgets('DesktopSidebar renders Messages item with badge and EmployeeAvatar', (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
       int? tapped;
       await tester.pumpWidget(
         MaterialApp(
@@ -116,6 +121,7 @@ void main() {
               selectedIndex: 0,
               onItemSelected: (i) => tapped = i,
               leaveBadgeCount: 2,
+              lateArrivalBadgeCount: 4,
               notificationBadgeCount: 5,
               chatBadgeCount: 3,
               currentUser: admin,
@@ -124,12 +130,16 @@ void main() {
         ),
       );
 
+      expect(find.text('Late Arrivals'), findsOneWidget);
+      expect(find.text('4'), findsOneWidget);
       expect(find.text('Messages'), findsOneWidget);
       expect(find.text('3'), findsOneWidget);
       expect(find.byType(EmployeeAvatar), findsOneWidget);
 
       await tester.tap(find.text('Messages'));
       expect(tapped, 6);
+      await tester.tap(find.text('Late Arrivals'));
+      expect(tapped, 10);
     });
 
     testWidgets('TabletSidebar renders EmployeeAvatar consistently', (tester) async {

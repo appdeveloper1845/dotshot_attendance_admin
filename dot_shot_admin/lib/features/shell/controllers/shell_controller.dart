@@ -76,6 +76,8 @@ class ShellController extends GetxController {
         return 'Settings';
       case 9:
         return 'Profile';
+      case 10:
+        return 'Late Arrivals';
       default:
         return 'Dashboard';
     }
@@ -103,6 +105,8 @@ class ShellController extends GetxController {
         return 'General system configuration, appearance and rules';
       case 9:
         return 'Administrator credentials, employment details and profile management';
+      case 10:
+        return 'Review, approve and respond to employee late-arrival messages';
       default:
         return '';
     }
@@ -130,13 +134,15 @@ class ShellController extends GetxController {
         return 'System Configuration';
       case 9:
         return 'Administrator Account';
+      case 10:
+        return 'Late Arrival Messages';
       default:
         return 'DOTSHOT Admin';
     }
   }
 
   void selectIndex(int index) {
-    final target = index.clamp(0, 9);
+    final target = index.clamp(0, 10);
     if (target == 6) {
       openRoute(AppRoutes.chat);
       return;
@@ -160,6 +166,9 @@ class ShellController extends GetxController {
     switch (index) {
       case 3:
         openRoute(AppRoutes.leaves);
+        break;
+      case 10:
+        openRoute(AppRoutes.lateArrivals);
         break;
       case 5:
         openRoute(AppRoutes.eodReports);
@@ -189,7 +198,11 @@ class ShellController extends GetxController {
   void routeNotification(String targetPage, Map<String, dynamic> data) {
     final page = targetPage.toLowerCase();
     int targetIndex = 7;
-    if (page.contains('attend') ||
+    if (page.contains('late_arrival') ||
+        page.contains('late-arrival') ||
+        page.contains('late arrival')) {
+      targetIndex = 10;
+    } else if (page.contains('attend') ||
         page.contains('check') ||
         page.contains('break')) {
       targetIndex = 2;

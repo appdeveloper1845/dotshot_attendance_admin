@@ -7,6 +7,7 @@ import '../../features/chat/bindings/chat_binding.dart';
 import '../../features/dashboard/bindings/dashboard_binding.dart';
 import '../../features/employees/bindings/employee_binding.dart';
 import '../../features/eod_reports/bindings/eod_report_binding.dart';
+import '../../features/late_arrivals/bindings/late_arrival_binding.dart';
 import '../../features/leave_requests/bindings/leave_binding.dart';
 import '../../features/notifications/bindings/notification_binding.dart';
 import '../../features/profile/bindings/profile_binding.dart';
@@ -36,6 +37,7 @@ class ShellBinding extends Bindings {
     EmployeeBinding().dependencies();
     AttendanceBinding().dependencies();
     LeaveBinding().dependencies();
+    LateArrivalBinding().dependencies();
     TaskBinding().dependencies();
     EodReportBinding().dependencies();
     ChatBinding().dependencies();
@@ -55,6 +57,7 @@ class ShellBinding extends Bindings {
     EmployeeBinding.dispose();
     AttendanceBinding.dispose();
     LeaveBinding.dispose();
+    LateArrivalBinding.dispose();
     TaskBinding.dispose();
     EodReportBinding.dispose();
     ChatBinding.dispose();

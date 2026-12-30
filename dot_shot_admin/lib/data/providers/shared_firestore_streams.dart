@@ -22,6 +22,7 @@ class SharedFirestoreStreams extends GetxService {
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _usersSub;
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _leavesSub;
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _adminLeavesSub;
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _lateArrivalsSub;
 
   final Rxn<QuerySnapshot<Map<String, dynamic>>> usersSnapshot =
       Rxn<QuerySnapshot<Map<String, dynamic>>>();
@@ -29,10 +30,13 @@ class SharedFirestoreStreams extends GetxService {
       Rxn<QuerySnapshot<Map<String, dynamic>>>();
   final Rxn<QuerySnapshot<Map<String, dynamic>>> adminLeavesSnapshot =
       Rxn<QuerySnapshot<Map<String, dynamic>>>();
+  final Rxn<QuerySnapshot<Map<String, dynamic>>> lateArrivalNoticesSnapshot =
+      Rxn<QuerySnapshot<Map<String, dynamic>>>();
 
   final RxnString usersError = RxnString();
   final RxnString leavesError = RxnString();
   final RxnString adminLeavesError = RxnString();
+  final RxnString lateArrivalsError = RxnString();
 
   final RxBool isActive = false.obs;
 
@@ -42,6 +46,7 @@ class SharedFirestoreStreams extends GetxService {
     if (_usersSub != null) count++;
     if (_leavesSub != null) count++;
     if (_adminLeavesSub != null) count++;
+    if (_lateArrivalsSub != null) count++;
     return count;
   }
 
@@ -95,6 +100,26 @@ class SharedFirestoreStreams extends GetxService {
           },
         );
 
+    _lateArrivalsSub = fs
+        .collection(AppConstants.colLateArrivalNotices)
+        .orderBy('submittedAt', descending: true)
+        .limit(500)
+        .snapshots()
+        .listen(
+          (snap) {
+            lateArrivalsError.value = null;
+            lateArrivalNoticesSnapshot.value = snap;
+          },
+          onError: (err) {
+            lateArrivalsError.value = err.toString();
+            LoggerService.error(
+              'SharedStreams',
+              'late_arrival_notices listener error',
+              err,
+            );
+          },
+        );
+
     LoggerService.info(
       'SharedStreams',
       'Started $activeListenerCount shared Firestore listeners.',
@@ -109,13 +134,17 @@ class SharedFirestoreStreams extends GetxService {
     _leavesSub = null;
     _adminLeavesSub?.cancel();
     _adminLeavesSub = null;
+    _lateArrivalsSub?.cancel();
+    _lateArrivalsSub = null;
 
     usersSnapshot.value = null;
     leaveRequestsSnapshot.value = null;
     adminLeavesSnapshot.value = null;
+    lateArrivalNoticesSnapshot.value = null;
     usersError.value = null;
     leavesError.value = null;
     adminLeavesError.value = null;
+    lateArrivalsError.value = null;
     isActive.value = false;
     LoggerService.info('SharedStreams', 'Stopped shared Firestore listeners.');
   }

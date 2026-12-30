@@ -282,7 +282,11 @@ class AppNotification {
   /// Maps notification type / targetPage to navigation index.
   int get targetNavIndex {
     final page = (targetPage ?? type).toLowerCase();
-    if (page.contains('attend') ||
+    if (page.contains('late_arrival') ||
+        page.contains('late-arrival') ||
+        page.contains('late arrival')) {
+      return 10; // Late Arrivals
+    } else if (page.contains('attend') ||
         page.contains('check') ||
         page.contains('break')) {
       return 2; // Attendance

@@ -1,21 +1,26 @@
-// =============================================================================
-// STAGING FILE — DO NOT DEPLOY WITHOUT HUMAN REVIEW & EMULATOR VERIFICATION
-// Unified Firestore Security Rules for:
-//   - dot_shot_admin (Admin Panel)
-//   - dot_shot_digital_attendance (Companion Employee App)
-//
-// Key improvements over legacy dot_shot_admin/firestore.rules:
-//   - Strict fail-closed role/status checks on /users create & self-update.
-//   - Locks /admin_tokens strictly to admins (was any authenticated user).
-//   - Preserves all companion employee-app collections: today_notes,
-//     support_tickets, push_dispatch_queue, global notifications.
-//   - Adds missing /admin_leaves rules (read for authenticated, write admin/mgr).
-//   - Adds /settings rules (read admin/mgr, write admin-only).
-//   - Prevents employees from spoofing isAdmin=true or senderId on /chats.
-//   - Removes hardcoded email trust where possible (note: legacy admin@dotshot.com
-//     claim preserved strictly for compatibility until custom claims are migrated).
-// =============================================================================
 rules_version = '2';
+
+// =============================================================================
+// UNIFIED STAGING FIRESTORE SECURITY RULES (DRAFT — NOT DEPLOYED)
+// Synchronized between:
+//   - dot_shot_admin/rules_staging/firestore.rules
+//   - dot_shot_digital_attendance/firestore.rules.proposed
+//
+// Covers:
+//   - Admin Panel (`dot_shot_admin`)
+//   - Employee App (`dot_shot_digital_attendance`)
+//   - Authoritative Cloud Functions (`dot_shot_admin/functions/index.js`)
+//
+// IMPORTANT:
+//   1. Active `firestore.rules` files remain untouched. Do NOT deploy without
+//      human review and Firebase Emulator verification.
+//   2. Migrate admin/manager accounts to Firebase Auth custom claims
+//      (`role: 'admin'` / `role: 'manager'`) before removing Firestore fallback.
+//   3. Hardcoded `admin@dotshot.com` email trust is intentionally REMOVED.
+//   4. Legacy tasks containing ONLY `assignedEmployeeId` (no uid field) should
+//      be backfilled with `assignedToUid` / `userId` before enforcing.
+// =============================================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -36,7 +41,6 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
     }
 
-    // Admin check: prefers custom claim `role == 'admin'` or Firestore user doc `role == 'admin'`.
     function isAdmin() {
       return isAuthenticated() && (
         request.auth.token.get('role', '') == 'admin' ||
@@ -71,26 +75,7 @@ service cloud.firestore {
         ]);
     }
 
-    // Prevent regular employees from escalating their own role or account status.
-    function userCreateRoleSafe(userId) {
-      return isOwner(userId) &&
-        (!('role' in request.resource.data) || request.resource.data.role == 'employee') &&
-        (!('status' in request.resource.data) || request.resource.data.status == 'Active');
-    }
-
-    // Prevent self-modification of privileged/immutable authorization fields.
-    function userSelfUpdateSafe(userId) {
-      return isOwner(userId) &&
-        !request.resource.data.diff(resource.data).affectedKeys().hasAny([
-          'role',
-          'userRole',
-          'isAdmin',
-          'permissions',
-          'status'
-        ]);
-    }
-
-    // Server IST (UTC+05:30) YYYY-MM calculation from request.time for Today Note restriction.
+    // Server IST (UTC+05:30) YYYY-MM calculation from request.time.
     function isCurrentIstMonthKey(monthKey) {
       let ist = request.time + duration.value(19800, 's');
       let y = string(ist.year());
@@ -98,16 +83,50 @@ service cloud.firestore {
       return monthKey == (y + '-' + m);
     }
 
+    // Blocks employees from modifying authorization, lifecycle, or identity fields.
+    // COMPATIBILITY NOTE: `FaceRegistrationPage` currently writes employeeId/empId
+    // during enrollment; switch that flow to the `assignEmployeeId` callable
+    // Cloud Function before deploying these rules.
+    function nonPrivilegedUserFieldsUnchanged() {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+        'role',
+        'userRole',
+        'isAdmin',
+        'permissions',
+        'uid',
+        'status',
+        'joiningDate',
+        'createdAt',
+        'employeeId',
+        'empId'
+      ]);
+    }
+
     // 1. Users collection & private user subcollections
     match /users/{userId} {
       allow read: if isAdmin() || isManager() || isOwner(userId);
-      allow create: if isAdmin() || userCreateRoleSafe(userId);
-      allow update: if isAdmin() || userSelfUpdateSafe(userId);
+
+      allow create: if isAdmin() || (
+        isOwner(userId) &&
+        request.resource.data.uid == userId &&
+        (!('role' in request.resource.data) || request.resource.data.role == 'employee') &&
+        (!('status' in request.resource.data) || request.resource.data.status == 'Active')
+      );
+
+      allow update: if isAdmin() || (
+        isOwner(userId) &&
+        nonPrivilegedUserFieldsUnchanged()
+      );
+
       allow delete: if isAdmin();
 
       match /notifications/{notificationId} {
-        allow read, update, delete: if isAdmin() || isOwner(userId);
+        allow read, delete: if isAdmin() || isOwner(userId);
         allow create: if isAdmin() || isManager() || isOwner(userId);
+        allow update: if isAdmin() || (
+          isOwner(userId) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead'])
+        );
       }
 
       match /fcm_tokens/{tokenId} {
@@ -115,7 +134,7 @@ service cloud.firestore {
       }
     }
 
-    // 2. Attendance collection (employee records + read-only company holidays)
+    // 2. Attendance collection (employee punches + auto-checkout & holiday protection)
     match /attendance/{attendanceId} {
       allow read: if isAdmin() ||
         isManager() ||
@@ -129,7 +148,8 @@ service cloud.firestore {
           !isCompanyCalendarEvent(request.resource.data) &&
           request.resource.data.get('isAutoCheckout', false) != true &&
           request.resource.data.get('checkoutType', '') != 'auto_checkout' &&
-          request.resource.data.get('status', '') != 'Forgot Checkout'
+          request.resource.data.get('status', '') != 'Forgot Checkout' &&
+          (!('leaveStatus' in request.resource.data) || request.resource.data.leaveStatus == 'Pending')
         );
 
       allow update: if isAdmin() ||
@@ -144,10 +164,28 @@ service cloud.firestore {
           resource.data.get('checkOutTime', null) == null &&
           request.resource.data.get('isAutoCheckout', false) != true &&
           request.resource.data.get('checkoutType', '') != 'auto_checkout' &&
-          request.resource.data.get('status', '') != 'Forgot Checkout'
+          request.resource.data.get('status', '') != 'Forgot Checkout' &&
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+            'uid',
+            'userId',
+            'isWeekOff',
+            'isCompanyLeave',
+            'approvedBy',
+            'reviewedBy'
+          ]) &&
+          (
+            !('leaveStatus' in request.resource.data) ||
+            request.resource.data.leaveStatus == resource.data.get('leaveStatus', '') ||
+            request.resource.data.leaveStatus == 'Pending'
+          )
         );
 
-      allow delete: if isAdmin();
+      allow delete: if isAdmin() || (
+        ownsRecord(resource.data) &&
+        resource.data.get('status', '') == 'Leave' &&
+        resource.data.get('leaveStatus', '') == 'Pending' &&
+        resource.data.get('checkInTime', null) == null
+      );
     }
 
     // 3. Company holidays & admin-declared leaves (read-only for employees)
@@ -156,7 +194,7 @@ service cloud.firestore {
       allow create, update, delete: if isAdmin() || isManager();
     }
 
-    // 4. Leave requests collection
+    // 4. Leave requests collection & immutable review history subcollection
     match /leave_requests/{requestId} {
       allow read: if isAdmin() || isManager() || ownsRecord(resource.data);
 
@@ -173,40 +211,74 @@ service cloud.firestore {
           ownsRecord(resource.data) &&
           ownsRecord(request.resource.data) &&
           resource.data.status == 'Pending' &&
-          request.resource.data.status == 'Pending'
+          request.resource.data.status == 'Pending' &&
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+            'userId',
+            'uid',
+            'reviewedBy',
+            'reviewedAt',
+            'actionBy',
+            'approvedAt',
+            'rejectedAt',
+            'adminComment',
+            'adminRemarks',
+            'rejectionReason'
+          ])
         );
 
-      allow delete: if isAdmin() ||
-        (ownsRecord(resource.data) && resource.data.status == 'Pending');
+      allow delete: if isAdmin() || (
+        ownsRecord(resource.data) &&
+        resource.data.status == 'Pending'
+      );
+
+      // Immutable approval/rejection audit history written by `reviewLeaveRequest`.
+      match /history/{historyId} {
+        allow read: if isManager() ||
+          ownsRecord(get(/databases/$(database)/documents/leave_requests/$(requestId)).data);
+        allow create: if isManager();
+        allow update, delete: if false;
+      }
     }
 
-    // 5. Tasks collection
+    // 5. Tasks collection (admin/manager assignment + employee self-assigned tasks)
     match /tasks/{taskId} {
       allow read: if isAdmin() ||
         isManager() ||
         (isAuthenticated() && (
-          resource.data.userId == request.auth.uid ||
-          resource.data.assignedTo == request.auth.uid ||
-          resource.data.assignedToUid == request.auth.uid ||
-          resource.data.assignedByUid == request.auth.uid
+          resource.data.get('userId', '') == request.auth.uid ||
+          resource.data.get('assignedTo', '') == request.auth.uid ||
+          resource.data.get('assignedToUid', '') == request.auth.uid ||
+          resource.data.get('assignedByUid', '') == request.auth.uid
         ));
 
-      allow create, delete: if isAdmin() || isManager();
+      allow create: if isAdmin() ||
+        isManager() ||
+        (
+          isAuthenticated() &&
+          request.resource.data.get('userId', '') == request.auth.uid &&
+          request.resource.data.get('assignedTo', '') == request.auth.uid &&
+          request.resource.data.get('assignedToUid', '') == request.auth.uid &&
+          request.resource.data.get('assignedByUid', '') == request.auth.uid &&
+          request.resource.data.get('assignedBy', '') == 'Self'
+        );
 
       allow update: if isAdmin() ||
         isManager() ||
-        (isAuthenticated() && (
-          resource.data.userId == request.auth.uid ||
-          resource.data.assignedTo == request.auth.uid ||
-          resource.data.assignedToUid == request.auth.uid
-        ) &&
-        !request.resource.data.diff(resource.data).affectedKeys().hasAny([
-          'assignedTo',
-          'assignedToUid',
-          'assignedEmployeeId',
-          'assignedByUid',
-          'userId'
-        ]));
+        (
+          isAuthenticated() &&
+          (
+            resource.data.get('userId', '') == request.auth.uid ||
+            resource.data.get('assignedTo', '') == request.auth.uid ||
+            resource.data.get('assignedToUid', '') == request.auth.uid
+          ) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status',
+            'isCompleted',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if isAdmin() || isManager();
     }
 
     // 6. Daily EOD reports collection
@@ -219,6 +291,10 @@ service cloud.firestore {
           ownsRecord(resource.data) &&
           ownsRecord(request.resource.data) &&
           !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+            'userId',
+            'uid',
+            'employeeId',
+            'empId',
             'reviewedBy',
             'reviewedByUid',
             'reviewedAt'
@@ -249,7 +325,7 @@ service cloud.firestore {
       }
     }
 
-    // 8. Global announcements & admin alert feed
+    // 8. Global announcements & admin notification feed
     match /notifications/{notificationId} {
       allow read: if isAuthenticated() && (
         isAdmin() ||
@@ -267,7 +343,11 @@ service cloud.firestore {
       allow delete: if isAdmin();
       allow create: if isAdmin() ||
         isManager() ||
-        (isAuthenticated() && request.resource.data.userId == request.auth.uid);
+        (
+          isAuthenticated() &&
+          request.resource.data.userId == request.auth.uid &&
+          request.resource.data.get('isRead', false) == false
+        );
     }
 
     // 9. Spark-compatible push dispatch queue & support tickets
@@ -308,8 +388,7 @@ service cloud.firestore {
       allow read: if isAdmin() ||
         isManager() ||
         (
-          isAuthenticated() &&
-          (
+          isAuthenticated() && (
             noteId.matches('^' + request.auth.uid + '_[0-9]{4}-[0-9]{2}$') ||
             (resource != null && resource.data.uid == request.auth.uid)
           )
@@ -342,7 +421,7 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
-    // 12. Admin token registry (strictly admin-only)
+    // 12. Admin token registry & admin profiles (strictly admin-only for tokens)
     match /admin_tokens/{tokenId} {
       allow read, write: if isAdmin();
     }
@@ -354,11 +433,12 @@ service cloud.firestore {
       }
     }
 
-    // 13. Monthly Employee Payroll Records (strictly admin-only; never managers/employees)
-    //     Deterministic document ID: {employeeUid}_{YYYY_MM}
-    //     Finalized records cannot be silently overwritten; controlled revisions
-    //     must increment revisionNumber, supply revisionReason, and archive the
-    //     prior snapshot in /revisions.
+    // 13. Server-allocated employee ID registry (Admin SDK / Cloud Function `assignEmployeeId`)
+    match /employee_id_registry/{empId} {
+      allow read, write: if isAdmin();
+    }
+
+    // 14. Monthly Employee Payroll Records (strictly admin-only)
     match /payroll_records/{recordId} {
       allow read: if isAdmin();
 
@@ -401,7 +481,6 @@ service cloud.firestore {
 
       allow delete: if false;
 
-      // Immutable revision archive for audited changes to finalized payroll.
       match /revisions/{revisionId} {
         allow read, create: if isAdmin();
         allow update, delete: if false;

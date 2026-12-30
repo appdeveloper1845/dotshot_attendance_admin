@@ -9,6 +9,7 @@ class TabletSidebar extends StatelessWidget {
   final int selectedIndex;
   final ValueChanged<int> onItemSelected;
   final int leaveBadgeCount;
+  final int lateArrivalBadgeCount;
   final int notificationBadgeCount;
   final int chatBadgeCount;
   final UserModel? currentUser;
@@ -18,6 +19,7 @@ class TabletSidebar extends StatelessWidget {
     required this.selectedIndex,
     required this.onItemSelected,
     this.leaveBadgeCount = 4,
+    this.lateArrivalBadgeCount = 0,
     this.notificationBadgeCount = 7,
     this.chatBadgeCount = 0,
     this.currentUser,
@@ -101,6 +103,14 @@ class TabletSidebar extends StatelessWidget {
                   hasBadge: leaveBadgeCount > 0,
                   isSelected: selectedIndex == 3,
                   onTap: () => onItemSelected(3),
+                ),
+                _TabletIconItem(
+                  icon: Icons.schedule_outlined,
+                  activeIcon: Icons.schedule_rounded,
+                  tooltip: 'Late Arrivals',
+                  hasBadge: lateArrivalBadgeCount > 0,
+                  isSelected: selectedIndex == 10,
+                  onTap: () => onItemSelected(10),
                 ),
                 _TabletIconItem(
                   icon: Icons.check_circle_outline,

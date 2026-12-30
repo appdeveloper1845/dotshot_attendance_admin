@@ -538,6 +538,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   ),
                   _buildAccountTile(
                     context: context,
+                    icon: Icons.schedule_outlined,
+                    title: 'Late Arrivals',
+                    description: 'Review employee late-arrival messages',
+                    destinationIndex: 10,
+                  ),
+                  _buildAccountTile(
+                    context: context,
                     icon: Icons.assignment_outlined,
                     title: 'EOD Reports',
                     description: 'Daily reports and progress updates',
@@ -553,6 +560,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           title: 'Leave Requests',
                           description: 'Review and manage leave applications',
                           destinationIndex: 3,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: _buildAccountTile(
+                          context: context,
+                          icon: Icons.schedule_outlined,
+                          title: 'Late Arrivals',
+                          description: 'Review employee late-arrival messages',
+                          destinationIndex: 10,
                         ),
                       ),
                       const SizedBox(width: 12),

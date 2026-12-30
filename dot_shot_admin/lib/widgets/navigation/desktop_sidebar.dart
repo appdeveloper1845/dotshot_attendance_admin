@@ -9,6 +9,7 @@ class DesktopSidebar extends StatelessWidget {
   final int selectedIndex;
   final ValueChanged<int> onItemSelected;
   final int leaveBadgeCount;
+  final int lateArrivalBadgeCount;
   final int notificationBadgeCount;
   final int chatBadgeCount;
   final UserModel? currentUser;
@@ -18,6 +19,7 @@ class DesktopSidebar extends StatelessWidget {
     required this.selectedIndex,
     required this.onItemSelected,
     this.leaveBadgeCount = 4,
+    this.lateArrivalBadgeCount = 0,
     this.notificationBadgeCount = 7,
     this.chatBadgeCount = 0,
     this.currentUser,
@@ -136,6 +138,14 @@ class DesktopSidebar extends StatelessWidget {
                   badgeCount: leaveBadgeCount,
                   isSelected: selectedIndex == 3,
                   onTap: () => onItemSelected(3),
+                ),
+                _SidebarItem(
+                  icon: Icons.schedule_outlined,
+                  activeIcon: Icons.schedule_rounded,
+                  label: 'Late Arrivals',
+                  badgeCount: lateArrivalBadgeCount,
+                  isSelected: selectedIndex == 10,
+                  onTap: () => onItemSelected(10),
                 ),
                 _SidebarItem(
                   icon: Icons.check_circle_outline,

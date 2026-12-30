@@ -12,6 +12,7 @@ class AppRoutes {
   static const String employees = '/admin/employees';
   static const String attendance = '/admin/attendance';
   static const String leaves = '/admin/leaves';
+  static const String lateArrivals = '/admin/late-arrivals';
   static const String tasks = '/admin/tasks';
   static const String eodReports = '/admin/eod-reports';
   static const String chat = '/admin/chat';
@@ -42,6 +43,8 @@ class AppRoutes {
         return settings;
       case 9:
         return profile;
+      case 10:
+        return lateArrivals;
       default:
         return dashboard;
     }
@@ -69,6 +72,8 @@ class AppRoutes {
         return 8;
       case profile:
         return 9;
+      case lateArrivals:
+        return 10;
       default:
         return 0;
     }

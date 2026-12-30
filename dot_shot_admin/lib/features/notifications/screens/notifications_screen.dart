@@ -930,6 +930,16 @@ class _NotificationCard extends StatelessWidget {
       return Icons.vpn_key_rounded;
     } else if (et.contains('logout') || tl.contains('logged out')) {
       return Icons.exit_to_app_rounded;
+    } else if (t.contains('late_arrival') ||
+        et.contains('late_arrival') ||
+        tl.contains('late arrival')) {
+      if (et.contains('approved') || tl.contains('approved')) {
+        return Icons.check_circle_rounded;
+      }
+      if (et.contains('rejected') || tl.contains('rejected')) {
+        return Icons.cancel_rounded;
+      }
+      return Icons.schedule_rounded;
     } else if (t.contains('leave') || et.contains('leave')) {
       if (et.contains('approved') || tl.contains('approved')) {
         return Icons.check_circle_rounded;
@@ -959,6 +969,16 @@ class _NotificationCard extends StatelessWidget {
     } else if (et.contains('check_out') || tl.contains('checked out')) {
       return AppColors.info;
     } else if (et.contains('break_start') || tl.contains('on break')) {
+      return AppColors.warning;
+    } else if (t.contains('late_arrival') ||
+        et.contains('late_arrival') ||
+        tl.contains('late arrival')) {
+      if (et.contains('approved') || tl.contains('approved')) {
+        return AppColors.success;
+      }
+      if (et.contains('rejected') || tl.contains('rejected')) {
+        return AppColors.error;
+      }
       return AppColors.warning;
     } else if (t.contains('leave') || et.contains('leave')) {
       if (et.contains('rejected') || tl.contains('rejected')) {
